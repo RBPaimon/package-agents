@@ -168,6 +168,8 @@ function AgentService.process(player: Player, prompt: string): AskResult
 		return fail("no active chat")
 	end
 	local chatId = chat.id
+	-- The player's selected model (validated when set; defaults server-side).
+	local model = SessionManager.getModel(userId)
 	local usage: UsageStats = { input = 0, output = 0, total = 0 }
 
 	-- ── Step 1: Category Selection ───────────────────────────────────────────
@@ -185,7 +187,7 @@ function AgentService.process(player: Player, prompt: string): AskResult
 				describe(categories)
 			),
 		},
-	})
+	}, nil, model)
 	if not step1Ok then
 		return fail(tostring(step1))
 	end
@@ -222,7 +224,7 @@ function AgentService.process(player: Player, prompt: string): AskResult
 				describe(tools)
 			),
 		},
-	})
+	}, nil, model)
 	if not step2Ok then
 		return fail(tostring(step2))
 	end
@@ -296,7 +298,7 @@ function AgentService.process(player: Player, prompt: string): AskResult
 		),
 	})
 
-	local step3Ok, step3 = OpenRouterClient.chat(messages, 0.6)
+	local step3Ok, step3 = OpenRouterClient.chat(messages, 0.6, model)
 	if not step3Ok then
 		return fail(tostring(step3))
 	end

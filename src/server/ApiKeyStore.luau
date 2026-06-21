@@ -5,18 +5,20 @@
 --
 --     local ciphertext = DataStoreService:GetDataStore("AgentSystem")
 --         :GetAsync("OpenRouterAPIKey")          -- Base64 ciphertext, not plaintext
---     local key = Crypto.decrypt(ciphertext, ENCRYPTION_PASSPHRASE)
+--     local key = Crypto.decrypt(ciphertext, PassphraseStore.get())
+--
+-- The decryption passphrase is itself NOT hardcoded — it is provisioned at
+-- runtime (an authorized player types it into the GUI) and held by PassphraseStore.
 --
 -- Operators provision the key out-of-band with a one-off admin script that
--- encrypts the plaintext first, so the key never lives in source control AND a
--- DataStore dump never reveals it:
+-- encrypts the plaintext first (after the passphrase exists), so the key never
+-- lives in source control AND a DataStore dump never reveals it:
 --
 --     local cipher = ApiKeyStore.encryptForStorage("sk-or-...")
 --     DataStoreService:GetDataStore("AgentSystem"):SetAsync("OpenRouterAPIKey", cipher)
 --
 -- Everything that needs the key (OpenRouterClient) reads the decrypted value
--- from here; this module is the only place the plaintext key is held, and it
--- exists solely on the server.
+-- from here; this module is the only place the plaintext key is held.
 
 local DataStoreService = game:GetService("DataStoreService")
 
@@ -24,15 +26,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
 local Crypto = require(script.Parent:WaitForChild("Crypto"))
+local PassphraseStore = require(script.Parent:WaitForChild("PassphraseStore"))
 
 local ApiKeyStore = {}
-
--- The one root secret used to decrypt the stored key. It MUST stay server-side:
--- this module lives under ServerScriptService and is never replicated to
--- clients. CHANGE THIS before shipping, and NEVER move it into `src/shared`
--- (which IS replicated) or the client. Rotating it means re-encrypting and
--- re-storing the key with the new passphrase.
-local ENCRYPTION_PASSPHRASE = "change-me-agents-openrouter-passphrase-v1"
 
 -- Cached plaintext key. nil until a successful fetch+decrypt; never exposed
 -- off the server.
@@ -40,8 +36,17 @@ local cachedKey: string? = nil
 local fetched = false
 
 -- Loads (or reloads) the key from the global DataStore with bounded retries and
--- decrypts it. Returns true once a non-empty key is cached. Safe to call again.
+-- decrypts it with the runtime-provisioned passphrase. Returns true once a
+-- non-empty key is cached. Safe to call again (e.g. right after the passphrase
+-- is provisioned).
 function ApiKeyStore.init(): boolean
+	local passphrase = PassphraseStore.get()
+	if passphrase == nil then
+		-- No passphrase yet: the key cannot be decrypted. The AI stays disabled
+		-- until an authorized player provisions the passphrase via the GUI.
+		return false
+	end
+
 	local store = DataStoreService:GetDataStore(Constants.CONFIG_DATASTORE)
 
 	for attempt = 1, Constants.MAX_RETRIES do
@@ -52,11 +57,10 @@ function ApiKeyStore.init(): boolean
 		if ok then
 			fetched = true
 			if type(value) == "string" and #value > 0 then
-				-- Stored value is ciphertext; decrypt with the server-only
+				-- Stored value is ciphertext; decrypt with the provisioned
 				-- passphrase. A nil result means the value is not encrypted with
-				-- this passphrase (or was tampered with) — refuse it rather than
-				-- treating raw bytes as a key.
-				local decrypted = Crypto.decrypt(value, ENCRYPTION_PASSPHRASE)
+				-- this passphrase (or was tampered with) — refuse it.
+				local decrypted = Crypto.decrypt(value, passphrase)
 				if decrypted ~= nil and #decrypted > 0 then
 					cachedKey = decrypted
 					print("[agents] OpenRouter API key loaded and decrypted from the AgentSystem DataStore.")
@@ -68,8 +72,6 @@ function ApiKeyStore.init(): boolean
 				)
 				return false
 			end
-			-- The call succeeded but no key is provisioned: stop retrying and
-			-- warn loudly. The AI stays offline until a key is set.
 			warn(
 				string.format(
 					"[agents] No OpenRouter API key found at %s:%s. Provision an ENCRYPTED key (see ApiKeyStore.encryptForStorage); the AI is disabled until then.",
@@ -90,10 +92,13 @@ function ApiKeyStore.init(): boolean
 end
 
 -- Encrypts a plaintext OpenRouter key into the Base64 ciphertext that must be
--- written to the DataStore. Run this once from a trusted server-side admin
--- script to provision/rotate the key; never commit the plaintext.
+-- written to the DataStore. Requires the passphrase to be provisioned first.
+-- Run this once from a trusted server-side admin script to provision/rotate the
+-- key; never commit the plaintext.
 function ApiKeyStore.encryptForStorage(plaintextKey: string): string
-	return Crypto.encrypt(plaintextKey, ENCRYPTION_PASSPHRASE)
+	local passphrase = PassphraseStore.get()
+	assert(passphrase ~= nil, "cannot encrypt the key before the passphrase is provisioned")
+	return Crypto.encrypt(plaintextKey, passphrase)
 end
 
 -- Returns the cached plaintext key, or nil if none is loaded. Server-only.
@@ -106,8 +111,7 @@ function ApiKeyStore.isReady(): boolean
 	return cachedKey ~= nil
 end
 
--- True once a fetch has been attempted (success or "no/invalid key"), so
--- callers can distinguish "still loading" from "loaded but unconfigured".
+-- True once a fetch has been attempted (success or "no/invalid key").
 function ApiKeyStore.hasFetched(): boolean
 	return fetched
 end

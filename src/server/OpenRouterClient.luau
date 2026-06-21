@@ -38,16 +38,18 @@ local function num(value: any): number
 	return if type(value) == "number" then value else 0
 end
 
--- Sends a chat completion request. `options.temperature` defaults low so the
--- selection steps (1 and 2) are as deterministic as possible.
-function OpenRouterClient.chat(messages: { ChatTurn }, temperature: number?): (boolean, any)
+-- Sends a chat completion request. `temperature` defaults low so the selection
+-- steps (1 and 2) are as deterministic as possible. `model` selects the
+-- OpenRouter model; the caller passes the player's validated choice, falling
+-- back to the configured default.
+function OpenRouterClient.chat(messages: { ChatTurn }, temperature: number?, model: string?): (boolean, any)
 	local key = ApiKeyStore.get()
 	if key == nil then
 		return false, "OpenRouter API key is not configured"
 	end
 
 	local body = HttpService:JSONEncode({
-		model = Constants.OPENROUTER_MODEL,
+		model = model or Constants.DEFAULT_MODEL,
 		messages = messages,
 		temperature = temperature or 0.2,
 	})

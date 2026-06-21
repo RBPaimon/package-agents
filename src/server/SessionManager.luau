@@ -36,6 +36,7 @@ type PlayerState = {
 	order: { ChatId },
 	activeChatId: ChatId?,
 	continueSession: boolean,
+	model: string,
 	lastUsage: UsageStats,
 }
 
@@ -46,6 +47,11 @@ local store: DataStore? = nil
 
 local function keyFor(userId: number): string
 	return Constants.SESSION_KEY_PREFIX .. userId
+end
+
+-- True only for a model on the server-side allowlist; never trust a client value.
+local function isAllowedModel(model: any): boolean
+	return type(model) == "string" and table.find(Constants.AVAILABLE_MODELS, model) ~= nil
 end
 
 local function zeroUsage(): UsageStats
@@ -110,6 +116,7 @@ function SessionManager.load(player: Player)
 		order = {},
 		activeChatId = nil,
 		continueSession = true,
+		model = Constants.DEFAULT_MODEL,
 		lastUsage = zeroUsage(),
 	}
 
@@ -125,6 +132,10 @@ function SessionManager.load(player: Player)
 			if age <= Constants.SESSION_RESTORE_WINDOW and type(saved.chats) == "table" then
 				if type(saved.continueSession) == "boolean" then
 					state.continueSession = saved.continueSession
+				end
+				-- Only restore a model still on the allowlist; else keep default.
+				if isAllowedModel(saved.model) then
+					state.model = saved.model
 				end
 				for _, chat in saved.chats do
 					if isValidChat(chat) then
@@ -174,6 +185,7 @@ function SessionManager.unload(userId: number)
 		savedAt = os.time(),
 		activeChatId = state.activeChatId,
 		continueSession = state.continueSession,
+		model = state.model,
 		chats = chats,
 	}
 
@@ -268,6 +280,26 @@ function SessionManager.getContinue(userId: number): boolean
 	return if state then state.continueSession else false
 end
 
+-- Returns the player's selected model (default when no session).
+function SessionManager.getModel(userId: number): string
+	local state = states[userId]
+	return if state then state.model else Constants.DEFAULT_MODEL
+end
+
+-- Sets the player's model. Rejects anything not on the server-side allowlist so
+-- a client cannot select an unlisted (e.g. costly) model.
+function SessionManager.setModel(userId: number, model: string): (boolean, string?)
+	local state = states[userId]
+	if state == nil then
+		return false, "no active session"
+	end
+	if not isAllowedModel(model) then
+		return false, "unknown model"
+	end
+	state.model = model
+	return true
+end
+
 -- Appends a message to a chat, trims the history to the cap, and derives the
 -- chat title from the first user prompt. Returns the stored message.
 function SessionManager.appendMessage(userId: number, chatId: ChatId, role: ChatRole, content: string): ChatMessage?
@@ -328,10 +360,10 @@ function SessionManager.setLastUsage(userId: number, usage: UsageStats)
 	end
 end
 
--- Builds the full read-only ClientState for the player. `tokenBalance` is
--- supplied by the caller (TokenService owns it) so this module stays decoupled
--- from the token economy.
-function SessionManager.buildState(userId: number, tokenBalance: number): ClientState?
+-- Builds the full read-only ClientState for the player. `tokenBalance` and
+-- `needsPassphrase` are supplied by the caller (owned by TokenService and the
+-- passphrase/auth layer) so this module stays decoupled from them.
+function SessionManager.buildState(userId: number, tokenBalance: number, needsPassphrase: boolean): ClientState?
 	local state = states[userId]
 	if state == nil then
 		return nil
@@ -355,6 +387,8 @@ function SessionManager.buildState(userId: number, tokenBalance: number): Client
 		activeChatId = state.activeChatId,
 		continueSession = state.continueSession,
 		tokenBalance = tokenBalance,
+		model = state.model,
+		needsPassphrase = needsPassphrase,
 		chats = chats,
 		messages = activeMessages,
 		lastUsage = state.lastUsage,

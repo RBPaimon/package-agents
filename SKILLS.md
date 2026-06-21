@@ -40,11 +40,14 @@ Stop at the first rung that holds:
    request against server-authoritative state.
 3. **Is it the API key / a secret?** It is read **encrypted** from the global
    DataStore and **decrypted server-side** (`ApiKeyStore`/`Crypto`), cached in
-   memory, and never replicated. Keep the decryption passphrase in `src/server`.
+   memory, and never replicated. The decryption passphrase is **not hardcoded**:
+   it is provisioned at runtime by an authorized player via the GUI and held by
+   `PassphraseStore` server-side only — never in `src/shared` or Git.
 4. **Is it an AI call?** Route it through the 3-step workflow (Category → Tool →
-   Execute & Answer) in `AgentService`, via `OpenRouterClient`. Send only what
-   each step needs, and aggregate `prompt_tokens` / `completion_tokens` /
-   `total_tokens` across all three steps.
+   Execute & Answer) in `AgentService`, via `OpenRouterClient`, using the
+   player's server-validated model (from the `AVAILABLE_MODELS` allowlist). Send
+   only what each step needs, and aggregate `prompt_tokens` / `completion_tokens`
+   / `total_tokens` across all three steps.
 5. **Is it persistence?** Tokens go through `TokenService`, chat memory through
    `SessionManager` (honour the 1-minute cross-server restore window). Wrap every
    DataStore/HTTP call in bounded exponential-backoff retries.

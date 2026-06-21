@@ -198,6 +198,8 @@ Two remotes are created by the server under `ReplicatedStorage.AgentsShared`:
 | `"switchChat"` | `chatId: string` | `{ ok, chatId }` — validated to belong to the player |
 | `"cycleChat"` | — | `{ ok, chatId }` — round-robins to the next thread |
 | `"setContinue"` | `enabled: boolean` | `{ ok }` |
+| `"setModel"` | `model: string` | `{ ok, model }` — validated against `AVAILABLE_MODELS` |
+| `"setPassphrase"` | `passphrase: string` | `{ ok }` — authorized players only, while unprovisioned |
 | `"getState"` | — | `{ ok }` (also pushes a snapshot) |
 
 The acting `Player` is injected by Roblox and trusted; **every other field is
@@ -240,16 +242,24 @@ authoritative state.
 
 ---
 
-## 9. Secure API key — `ApiKeyStore` & `Crypto` (server)
+## 9. Secure API key — `PassphraseStore`, `ApiKeyStore` & `Crypto` (server)
 
 The OpenRouter key is **encrypted at rest** in the global DataStore and decrypted
-in memory on the server only.
+in memory on the server only. The decryption passphrase is **not hardcoded** — it
+is provisioned at runtime and held by `PassphraseStore`.
 
-**Provision / rotate the key** from a trusted server-side admin script:
+**Step 1 — provision the passphrase (in-game).** While no passphrase exists, the AI
+is disabled and an authorized player (place owner `game.CreatorId`, or an
+`ADMIN_USER_IDS` entry in `init.server`) is shown a modal. They enter a passphrase;
+the client sends `setPassphrase`; the server re-checks authorization, stores it via
+`PassphraseStore`, and re-runs `ApiKeyStore.init()`.
+
+**Step 2 — store the encrypted key** from a trusted server-side admin script (after
+the passphrase exists):
 
 ```lua
 local ApiKeyStore = require(ServerScriptService.Server.ApiKeyStore)
-local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...") -- encrypt first
+local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...") -- uses the provisioned passphrase
 game:GetService("DataStoreService")
     :GetDataStore("AgentSystem")
     :SetAsync("OpenRouterAPIKey", ciphertext)
@@ -257,16 +267,18 @@ game:GetService("DataStoreService")
 
 | Module / function | Description |
 | :--- | :--- |
-| `ApiKeyStore.init()` | Reads + decrypts the key at boot (bounded retries). Returns `true` once cached. |
-| `ApiKeyStore.get()` | Cached **plaintext** key, server-only. |
-| `ApiKeyStore.isReady()` | `true` when a key is loaded. |
-| `ApiKeyStore.encryptForStorage(plaintext)` | Produces the Base64 ciphertext to store. |
-| `Crypto.encrypt(plaintext, passphrase)` / `Crypto.decrypt(ciphertext, passphrase)` | Dependency-free symmetric cipher (nonce + integrity tag); `decrypt` returns `nil` on wrong passphrase/tamper. |
+| `PassphraseStore.init()` | Loads the passphrase from the DataStore at boot. |
+| `PassphraseStore.isProvisioned()` | `true` once a passphrase is cached. |
+| `PassphraseStore.set(passphrase)` | Provisions it (refuses to overwrite an existing one). Authorization is enforced by the dispatcher first. |
+| `ApiKeyStore.init()` | Reads + decrypts the key using `PassphraseStore.get()`. Returns `true` once cached. |
+| `ApiKeyStore.get()` / `isReady()` | Cached **plaintext** key (server-only) / readiness. |
+| `ApiKeyStore.encryptForStorage(plaintext)` | Produces the Base64 ciphertext to store (needs the passphrase). |
+| `Crypto.encrypt` / `Crypto.decrypt` | Dependency-free symmetric cipher (nonce + integrity tag); `decrypt` returns `nil` on wrong passphrase/tamper. |
 
-> **Keep the passphrase server-side.** It lives in `src/server/ApiKeyStore.luau`
-> (never `src/shared`, which replicates). Change it before shipping. This protects
-> the key against a DataStore dump; it is defense-in-depth, not a substitute for
-> keeping the passphrase secret.
+> **The passphrase never touches Git or the client.** It is typed in at runtime,
+> stored in the DataStore, and cached server-side only. This protects the key
+> against a DataStore dump (an attacker needs both the ciphertext and the
+> passphrase); it is defense-in-depth, not a substitute for keeping it secret.
 
 ---
 
@@ -282,6 +294,8 @@ export type ClientState = {
     activeChatId: string?,
     continueSession: boolean,
     tokenBalance: number,
+    model: string,            -- the player's selected model
+    needsPassphrase: boolean, -- true for an authorized player while unprovisioned
     chats: { ChatSummary },
     messages: { ChatMessage }, -- active chat only
     lastUsage: UsageStats,
@@ -290,9 +304,15 @@ export type AskResult = { ok: boolean, answer: string?, usage: UsageStats?, reas
 ```
 
 Notable constants (frozen): `CONFIG_DATASTORE = "AgentSystem"`,
-`API_KEY_DATASTORE_KEY = "OpenRouterAPIKey"`, `OPENROUTER_MODEL`,
+`API_KEY_DATASTORE_KEY = "OpenRouterAPIKey"`,
+`PASSPHRASE_DATASTORE_KEY = "EncryptionPassphrase"`,
+`DEFAULT_MODEL = "deepseek/deepseek-v4-flash"`,
+`AVAILABLE_MODELS = { "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro" }`,
 `SESSION_RESTORE_WINDOW = 60`, `MIN_TOKENS_TO_ASK`, `MAX_PROMPT_LENGTH`,
 `MAX_CHATS_PER_PLAYER`, `MAX_CONTEXT_MESSAGES`, `SYNC_EVENT`, `REQUEST_FUNCTION`.
+
+The client reads `AVAILABLE_MODELS` directly to populate the model dropdown; the
+server validates any `setModel` against the same list.
 
 ---
 
@@ -353,6 +373,8 @@ With this in place, require paths resolve as:
 | Grant AI tokens | `TokenService.addToken(userId, amount)` | Server |
 | Charge / check tokens | `TokenService.deduct` / `canAfford` / `getBalance` | Server |
 | Run a prompt | `AgentService.process(player, prompt)` | Server |
+| Provision the passphrase | `setPassphrase` intent (authorized player, in-game) | Client → Server |
 | Provision the key | `ApiKeyStore.encryptForStorage(...)` + `SetAsync` | Server (admin) |
+| Select a model | `setModel` intent (from `AVAILABLE_MODELS`) | Client |
 | Read state for UI | `AgentController.getState()` / `onChanged(fn)` | Client |
 | Send a user intent | `AgentRequestFunction:InvokeServer{ action = ... }` | Client |

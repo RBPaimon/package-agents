@@ -21,7 +21,13 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   `completion_tokens`, and `total_tokens` across all three OpenRouter calls.
 * **Secure, Encrypted API Key:** The OpenRouter key is never hardcoded. It is read
   **encrypted at rest** from the global DataStore (`AgentSystem`/`OpenRouterAPIKey`),
-  decrypted server-side (`Crypto`/`ApiKeyStore`), and cached in memory only.
+  decrypted server-side (`Crypto`/`ApiKeyStore`), and cached in memory only. The
+  decryption **passphrase is also never hardcoded** — an authorized player (place
+  owner / allowlist) provisions it once through an in-game modal (`PassphraseStore`).
+* **Selectable Models:** Players choose the OpenRouter model from a GUI dropdown
+  backed by a **server-side allowlist** (default `deepseek/deepseek-v4-flash`, plus
+  `deepseek/deepseek-v4-pro`). The server validates every selection so a client can
+  never request an unlisted model.
 * **Player Token Economy:** A `TokenService` tracks the AI-usage tokens players
   spend to ask questions. Other packages (e.g. `economy`) grant tokens via the
   exported `TokenService.addToken(playerId, amount)`; usage is deducted per request.
@@ -75,9 +81,18 @@ If you are an AI assistant (e.g., Claude Code), you MUST adhere to the following
 5. The server aggregates usage across the three calls, charges the player's tokens,
    appends the turn to session memory, and pushes a read-only snapshot to the client.
 
-## 🔑 Provisioning the OpenRouter Key (encrypted)
+## 🔑 Provisioning the encrypted key (two runtime steps)
 
-The key is stored encrypted. Run this once from a trusted server-side admin script:
+Nothing secret is hardcoded. Provision in this order:
+
+**1. Set the encryption passphrase (in-game).** On first run no passphrase exists,
+so the AI is disabled and an authorized player — the place owner (`game.CreatorId`)
+or a `UserId` in `ADMIN_USER_IDS` (see `src/server/init.server.luau`) — is shown a
+modal to enter one (min 8 chars). `PassphraseStore` stores it in the DataStore and
+caches it server-side. It is never committed to source.
+
+**2. Store the encrypted key.** Once the passphrase exists, run this once from a
+trusted server-side admin script:
 
 ```lua
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -88,8 +103,8 @@ local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...")        -- encrypt 
 DataStoreService:GetDataStore("AgentSystem"):SetAsync("OpenRouterAPIKey", ciphertext)
 ```
 
-Change the decryption passphrase in `src/server/ApiKeyStore.luau` before shipping,
-and keep it server-side only.
+The key is decrypted server-side with the provisioned passphrase the next time
+`ApiKeyStore.init()` runs.
 
 ## 🎟️ Granting AI Tokens From Another Package
 

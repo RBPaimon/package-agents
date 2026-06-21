@@ -73,6 +73,7 @@ export type SavedSessions = {
 	savedAt: number,
 	activeChatId: ChatId?,
 	continueSession: boolean,
+	model: string?,
 	chats: { ChatSession },
 }
 
@@ -85,10 +86,15 @@ export type ChatSummary = {
 
 -- The complete read-only view handed to the client. The client renders this
 -- and nothing else; it never computes balances, usage, or answers itself.
+-- `model` is the player's selected OpenRouter model (validated server-side);
+-- `needsPassphrase` is true only for an authorized player while the encryption
+-- passphrase is unprovisioned, which drives the passphrase-entry overlay.
 export type ClientState = {
 	activeChatId: ChatId?,
 	continueSession: boolean,
 	tokenBalance: number,
+	model: string,
+	needsPassphrase: boolean,
 	chats: { ChatSummary },
 	messages: { ChatMessage }, -- messages of the active chat only
 	lastUsage: UsageStats,

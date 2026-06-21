@@ -20,11 +20,22 @@ local Constants = {
 	-- server-side by ApiKeyStore via the Crypto module — never plaintext.
 	CONFIG_DATASTORE = "AgentSystem",
 	API_KEY_DATASTORE_KEY = "OpenRouterAPIKey",
+	-- The encryption passphrase is NOT hardcoded. It is provisioned at runtime
+	-- (an authorized player enters it via the GUI when missing) and stored under
+	-- this key in the CONFIG_DATASTORE, then cached server-side by PassphraseStore.
+	PASSPHRASE_DATASTORE_KEY = "EncryptionPassphrase",
 
-	-- OpenRouter HTTP endpoint and the (cheap, fast) default model used for the
-	-- 3-step workflow. A cheaper model keeps the per-question token cost low.
+	-- OpenRouter HTTP endpoint. The model is chosen per player from the allowlist
+	-- below (validated server-side); DEFAULT_MODEL seeds new sessions. A cheaper
+	-- model keeps the per-question token cost low.
 	OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions",
-	OPENROUTER_MODEL = "openai/gpt-4o-mini",
+	DEFAULT_MODEL = "deepseek/deepseek-v4-flash",
+	-- The set of models the client may select. The server rejects anything not in
+	-- this list, so a client can never smuggle in an arbitrary/expensive model.
+	AVAILABLE_MODELS = table.freeze({
+		"deepseek/deepseek-v4-flash",
+		"deepseek/deepseek-v4-pro",
+	}),
 	-- Optional attribution headers OpenRouter recommends; harmless if unused.
 	OPENROUTER_REFERER = "https://github.com/RBPaimon/agents",
 	OPENROUTER_TITLE = "RBPaimon Agents",

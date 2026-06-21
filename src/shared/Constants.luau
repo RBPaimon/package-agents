@@ -35,6 +35,7 @@ local Constants = {
 	AVAILABLE_MODELS = table.freeze({
 		"deepseek/deepseek-v4-flash",
 		"deepseek/deepseek-v4-pro",
+		"openai/gpt-4o-mini",
 	}),
 	-- Optional attribution headers OpenRouter recommends; harmless if unused.
 	OPENROUTER_REFERER = "https://github.com/RBPaimon/agents",

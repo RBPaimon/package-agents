@@ -307,7 +307,7 @@ Notable constants (frozen): `CONFIG_DATASTORE = "AgentSystem"`,
 `API_KEY_DATASTORE_KEY = "OpenRouterAPIKey"`,
 `PASSPHRASE_DATASTORE_KEY = "EncryptionPassphrase"`,
 `DEFAULT_MODEL = "deepseek/deepseek-v4-flash"`,
-`AVAILABLE_MODELS = { "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro" }`,
+`AVAILABLE_MODELS = { "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "openai/gpt-4o-mini" }`,
 `SESSION_RESTORE_WINDOW = 60`, `MIN_TOKENS_TO_ASK`, `MAX_PROMPT_LENGTH`,
 `MAX_CHATS_PER_PLAYER`, `MAX_CONTEXT_MESSAGES`, `SYNC_EVENT`, `REQUEST_FUNCTION`.
 

@@ -22,6 +22,8 @@ local state: ClientState = {
 	activeChatId = nil,
 	continueSession = true,
 	tokenBalance = 0,
+	model = "",
+	needsPassphrase = false,
 	chats = {},
 	messages = {},
 	lastUsage = { input = 0, output = 0, total = 0 },

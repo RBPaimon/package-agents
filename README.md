@@ -1,1 +1,112 @@
-# agents
+# RBPaimon Agents Library
+
+Welcome to the **RBPaimon Agents Library**. This project is a reusable, tool-using
+**AI agent system** designed to be shared across all places within the RBPaimon
+organization. Other packages register tools into it; players ask questions; the
+library decides which tool to use, runs it on the server, and returns a
+human-readable answer.
+
+It is built with a secure, exploit-proof, server-authoritative architecture. The
+OpenRouter API key is stored **encrypted** and never leaves the server, and the
+client is **purely read-only** — it observes state and updates the GUI, nothing more.
+
+## 🌟 Key Features
+
+* **Tool & Category Registry:** A strict in-house `ToolRegistry` (in `src/shared`)
+  that any package registers categories and tools into. Duplicate ids raise; tools
+  must belong to a registered category.
+* **Cost-Saving 3-Step Workflow:** To minimise token spend the library never sends
+  the whole tool catalogue at once. It narrows in stages — **Category Selection →
+  Tool Selection → Execution & Final Answer** — and aggregates `prompt_tokens`,
+  `completion_tokens`, and `total_tokens` across all three OpenRouter calls.
+* **Secure, Encrypted API Key:** The OpenRouter key is never hardcoded. It is read
+  **encrypted at rest** from the global DataStore (`AgentSystem`/`OpenRouterAPIKey`),
+  decrypted server-side (`Crypto`/`ApiKeyStore`), and cached in memory only.
+* **Player Token Economy:** A `TokenService` tracks the AI-usage tokens players
+  spend to ask questions. Other packages (e.g. `economy`) grant tokens via the
+  exported `TokenService.addToken(playerId, amount)`; usage is deducted per request.
+* **Cross-Server Sessions:** A `SessionManager` keeps chat memory in server RAM and
+  carries it across teleports/rejoins via a DataStore snapshot — restored only if
+  it is younger than one minute, otherwise cleared. Supports multiple chat threads.
+* **Read-Only Client Separation:** Strict boundaries where the client side is
+  designed to be purely read-only, existing solely to observe state changes and
+  update the GUI.
+* **Rojo Integration:** A `default.project.json` routes modules to their correct
+  Roblox DataModel locations (`ServerScriptService`, `StarterPlayerScripts`,
+  `ReplicatedStorage.AgentsShared`).
+* **AI-Assisted Workflow:** Pre-configured with `AGENTS.md`, `SKILLS.md`, and
+  `CLAUDE.md` to enforce strict coding standards, Git workflows, and architectural
+  rules for AI agents like Claude Code.
+
+## 📁 Project Structure
+
+* **`src/server/`** — Backend logic: `ApiKeyStore` + `Crypto` (encrypted key),
+  `TokenService` (token economy), `SessionManager` (cross-server chat memory),
+  `OpenRouterClient` (HTTP), `AgentService` (the 3-step workflow), `Networking`
+  (server-authoritative remotes), and the bootstrap.
+* **`src/client/`** — The read-only chat GUI: `AgentController` (mirrors server
+  state) and `AgentGui` (prompt input, scrolling history, continue toggle, chat
+  switcher, usage readout).
+* **`src/shared/`** — The bridge: `ToolRegistry`, `Types`, `Constants`, and the
+  RemoteEvent/RemoteFunction names. **No secrets ever live here** (it replicates).
+* **`aftman.toml`** — Pins toolchain versions (Rojo `rojo-rbx/rojo@7.7.0-rc.1`).
+
+## 🤖 AI Agent Instructions
+
+If you are an AI assistant (e.g., Claude Code), you MUST adhere to the following:
+1. Read [AGENTS.md](AGENTS.md) and [SKILLS.md](SKILLS.md) before executing any task.
+2. Keep ALL prompt handling, tool execution, token spend, and the API key on the
+   **server**. The client is strictly read-only — it sends intents and renders
+   server snapshots, nothing more.
+3. Never hardcode the OpenRouter key; it is encrypted in the DataStore and
+   decrypted server-side.
+4. All commits must strictly follow the Conventional Commits specification in `AGENTS.md`.
+
+## ⚙️ How a Request Flows
+
+1. The client sends the prompt as an **intent** to the server (it never computes an answer).
+2. **Step 1 — Category Selection:** the server sends the prompt + every category's
+   id/description; the model replies with one category id.
+3. **Step 2 — Tool Selection:** the server sends the prompt + that category's tools;
+   the model replies with a tool id + JSON args.
+4. **Step 3 — Execution & Answer:** the server runs the tool locally, sends the
+   prompt + tool result back, and the model writes the final answer. Prior turns
+   are included only when the player's "continue session" toggle is ON.
+5. The server aggregates usage across the three calls, charges the player's tokens,
+   appends the turn to session memory, and pushes a read-only snapshot to the client.
+
+## 🔑 Provisioning the OpenRouter Key (encrypted)
+
+The key is stored encrypted. Run this once from a trusted server-side admin script:
+
+```lua
+local ServerScriptService = game:GetService("ServerScriptService")
+local DataStoreService = game:GetService("DataStoreService")
+local ApiKeyStore = require(ServerScriptService.Server.ApiKeyStore)
+
+local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...")        -- encrypt first
+DataStoreService:GetDataStore("AgentSystem"):SetAsync("OpenRouterAPIKey", ciphertext)
+```
+
+Change the decryption passphrase in `src/server/ApiKeyStore.luau` before shipping,
+and keep it server-side only.
+
+## 🎟️ Granting AI Tokens From Another Package
+
+```lua
+local TokenService = require(ServerScriptService.Server.TokenService)
+TokenService.addToken(player.UserId, 500) -- e.g. after the player buys a token pack
+```
+
+## 🚀 Installation (For Place Repositories)
+
+To integrate this library into your main place repository, add it as a Git submodule:
+
+```bash
+mkdir -p packages
+git submodule add https://github.com/RBPaimon/agents.git packages/agents
+```
+
+Then map `packages/agents/src/{shared,server,client}` into your host Rojo project,
+keeping the shared folder at `ReplicatedStorage.AgentsShared`. See
+[`wiki/API.md`](wiki/API.md) for the full integration guide and public API.

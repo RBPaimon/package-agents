@@ -1,0 +1,358 @@
+# Agents Library — API Reference
+
+> **Self-contained integration guide.** This document is the single source of
+> truth for consuming the RBPaimon Agents library from another place/project
+> (typically vendored at `packages/agents`). It describes every public module,
+> function, type, and the client/server contract, plus runtime locations and
+> integration steps. **You should not need to read the library's source to use it.**
+
+- **Library:** `RBPaimon/agents`
+- **Language:** Luau (Roblox), `--!strict`
+- **Build tool:** Rojo (`rojo-rbx/rojo@7.7.0-rc.1`, via `aftman.toml`)
+- **External service:** OpenRouter (HTTP). **Enable HTTP requests** in game settings.
+- **Dependencies:** none (in-house registry, persistence, crypto, and remotes)
+
+---
+
+## 1. Architecture at a glance
+
+A **server-authoritative** AI agent with a strictly **read-only client**.
+
+```
+ player prompt (client intent)                         other packages register tools
+        │ AgentRequestFunction:InvokeServer                     │ ToolRegistry.register*
+        ▼                                                       ▼
+  ┌──────────────┐  validate   ┌──────────────┐  step 1/2/3  ┌──────────────┐
+  │  Networking  │ ──────────▶ │ AgentService  │ ───────────▶ │ OpenRouter    │
+  │ (remotes)    │             │ (3-step flow) │ ◀─────────── │ Client (HTTP) │
+  └──────┬───────┘             └──┬────────┬───┘   usage      └──────┬───────┘
+         │ push snapshot          │        │ execute tool            │ Bearer key
+         │ (read-only)            │        ▼                         ▼
+         ▼                        │   ToolRegistry            ┌──────────────┐
+  ┌──────────────┐                │   (shared)                │ ApiKeyStore   │
+  │AgentController│               │                           │  + Crypto     │
+  │ (client mirror)│              ▼                           │ (decrypt key) │
+  └──────┬───────┘        ┌───────────────┐                   └──────────────┘
+         │ render         │ TokenService  │  charge / grant
+         ▼                │ SessionManager│  chat memory (1-min restore)
+  ┌──────────────┐        └───────────────┘
+  │   AgentGui    │
+  │ (read-only UI)│
+  └──────────────┘
+```
+
+**Golden rules for consumers**
+
+1. **Everything that matters happens on the server**: prompt handling, tool
+   execution, token spend, the API key, and chat memory.
+2. **The client is read-only.** It sends intents and renders server snapshots; it
+   never computes an answer, a balance, or usage, and never sees the key.
+3. **Register categories before tools**; duplicate ids raise.
+4. **The OpenRouter key is encrypted at rest** and decrypted server-side only.
+
+---
+
+## 2. Runtime locations (where modules live)
+
+The library's own `default.project.json` maps the source folders into the
+DataModel. Inside the library, modules reference each other through these runtime
+paths — most importantly the shared folder, always at
+`ReplicatedStorage.AgentsShared`:
+
+| Source folder | Runtime location | Notes |
+| :--- | :--- | :--- |
+| `src/shared` | `ReplicatedStorage.AgentsShared` | `ToolRegistry`, `Types`, `Constants` (server **and** client) |
+| `src/server` | `ServerScriptService.Server` | Bootstrap + secure core (key, tokens, sessions, workflow) |
+| `src/client` | `StarterPlayer.StarterPlayerScripts.Client` | Read-only controller + GUI |
+
+> When you vendor this repo as `packages/agents`, route the three folders to the
+> locations above in your host Rojo project. The shared folder **must** end up at
+> `ReplicatedStorage.AgentsShared` — the library hard-codes that path.
+
+---
+
+## 3. Registering tools — `ToolRegistry` (shared)
+
+The strict registry other packages register into. Require from the shared folder:
+
+```lua
+local ToolRegistry = require(ReplicatedStorage.AgentsShared.ToolRegistry)
+```
+
+Register a category once, then one or more tools under it. Do this on the
+**server** at boot (tool `execute` functions run server-side):
+
+```lua
+ToolRegistry.registerCategory({
+    id = "economy", -- lowercase, unique
+    description = "Player currency: balances, prices, and purchases.",
+})
+
+ToolRegistry.registerTool({
+    category = "economy",
+    id = "get_balance",
+    description = "Returns the player's current coin balance.",
+    execute = function(context, args)
+        -- runs on the server; return any JSON-encodable value
+        return { coins = CurrencyService.getBalance(context.userId, "coin") }
+    end,
+})
+```
+
+| Function | Returns | Notes |
+| :--- | :--- | :--- |
+| `registerCategory({ id, description })` | `Category` | **Raises** if `id` exists or is not a lowercase non-empty string. |
+| `registerTool({ category, id, description, execute })` | `Tool` | **Raises** if the category is unknown or the tool `id` already exists. |
+| `getCategories()` | `{ Category }` | Insertion-ordered; used to build the step-1 prompt. |
+| `getCategory(id)` | `Category?` | — |
+| `hasCategory(id)` | `boolean` | — |
+| `getToolsInCategory(categoryId)` | `{ Tool }` | Empty list if unknown; used for step 2. |
+| `getTool(id)` | `Tool?` | Used for step-3 execution. |
+
+`execute` has the signature `(context: ToolContext, args: ToolArgs) -> any`, where
+`ToolContext = { player, userId, chatId, prompt }`. Always guard external work; a
+tool that errors is reported to the model rather than crashing the request.
+
+---
+
+## 4. Token economy — `TokenService` (server)
+
+Tracks the AI-usage tokens players spend on questions. Require from the server folder:
+
+```lua
+local TokenService = require(ServerScriptService.Server.TokenService)
+```
+
+| Function | Returns | Description |
+| :--- | :--- | :--- |
+| `addToken(playerId, amount)` | `(boolean, string?)` | **Exported for other packages.** Grants tokens (e.g. after a purchase). Validates the amount; pushes the new balance to the client. |
+| `deduct(playerId, amount)` | `(boolean, string?)` | Removes tokens; fails (without mutating) on insufficient balance. Used by `AgentService` to charge per request. |
+| `canAfford(playerId, amount)` | `boolean` | Pre-check guard. |
+| `getBalance(playerId)` | `number` | Current balance (0 if no session). |
+| `onChanged(listener)` | `() -> ()` | Server-side signal `(userId, balance)`; returns unsubscribe. The bootstrap uses it to replicate balances. |
+
+```lua
+-- e.g. the economy package selling an AI-token pack:
+TokenService.addToken(player.UserId, 500)
+```
+
+Balances persist in the `AgentTokens_v1` DataStore (load on join, auto-save,
+save on leave + `BindToClose`). `setup`/`load`/`save`/`unload` are driven by the
+bootstrap; you do not call them.
+
+---
+
+## 5. Chat sessions — `SessionManager` (server)
+
+Owns multi-thread chat memory and the cross-server restore window. Driven by the
+bootstrap; documented for completeness.
+
+- **In-memory while in-game**, so an active conversation never blinks out.
+- **On leave**, chats are snapshotted to the `AgentSessions_v1` DataStore tagged
+  with `os.time()`.
+- **On join**, the snapshot is restored only if `os.time() - savedAt <= 60`
+  (one minute); otherwise the history is cleared.
+- **Multiple chat threads** per player (Chat IDs), with round-robin switching.
+
+Key functions: `newChat`, `switchChat(chatId)`, `cycleChat`, `setContinue(enabled)`,
+`appendMessage`, `getContextMessages` (prior turns, only when continue is ON),
+`buildState(userId, tokenBalance) -> ClientState`.
+
+---
+
+## 6. The 3-step workflow — `AgentService` (server)
+
+```lua
+local result = AgentService.process(player, prompt) -- AskResult
+```
+
+Runs the cost-saving pipeline and returns
+`{ ok, answer?, usage? = { input, output, total }, reason? }`:
+
+1. **Category Selection** — sends the prompt + every category id/description; the
+   model returns one category id.
+2. **Tool Selection** — sends the prompt + the chosen category's tools; the model
+   returns a tool id + JSON args (parsed defensively).
+3. **Execution & Answer** — runs the tool locally, sends the prompt + tool result
+   back, and the model writes the final answer. Prior turns are included only when
+   the player's "continue session" toggle is ON.
+
+Usage (`prompt_tokens` / `completion_tokens` / `total_tokens`) is summed across all
+three calls; the player is charged that total once an answer is produced. Every
+failure mode returns `ok = false` with a `reason` instead of raising.
+
+---
+
+## 7. Client/Server contract — `Networking`
+
+Two remotes are created by the server under `ReplicatedStorage.AgentsShared`:
+
+### `AgentRequestFunction` (RemoteFunction) — Client → Server intents
+
+`requestFunction:InvokeServer(payload)` where `payload.action` is one of:
+
+| `action` | Extra fields | Returns |
+| :--- | :--- | :--- |
+| `"ask"` | `prompt: string` | `AskResult` — `{ ok, answer, usage = { input, output, total } }` |
+| `"newChat"` | — | `{ ok, chatId }` |
+| `"switchChat"` | `chatId: string` | `{ ok, chatId }` — validated to belong to the player |
+| `"cycleChat"` | — | `{ ok, chatId }` — round-robins to the next thread |
+| `"setContinue"` | `enabled: boolean` | `{ ok }` |
+| `"getState"` | — | `{ ok }` (also pushes a snapshot) |
+
+The acting `Player` is injected by Roblox and trusted; **every other field is
+validated** server-side before anything mutates.
+
+### `AgentSyncEvent` (RemoteEvent) — Server → Client state (read-only)
+
+The server is the only side that calls `FireClient`. Payloads
+(`Types.SyncPayload`, a tagged union):
+
+- `{ kind = "snapshot", state }` — the full read-only `ClientState`; the client
+  renders it wholesale after any change.
+- `{ kind = "tokens", balance }` — a lightweight balance update (e.g. an idle grant).
+
+The client may `FireServer()` **with no arguments** to request a fresh snapshot;
+the server answers from authoritative state and ignores any data sent.
+
+---
+
+## 8. Read-only client — `AgentController` & `AgentGui`
+
+```lua
+local AgentController = require(StarterPlayer.StarterPlayerScripts.Client.AgentController)
+```
+
+`AgentController` is the read-only mirror of server state. It contains **no
+networking and no mutation logic**.
+
+| Function | Description |
+| :--- | :--- |
+| `getState()` | Current `ClientState`. |
+| `onChanged(listener)` | Subscribe `(state)`; called immediately and on every change. Returns unsubscribe. |
+| `applySnapshot(state)` / `applyTokens(balance)` | Fed by the bootstrap from `AgentSyncEvent`; you normally don't call these. |
+
+`AgentGui.mount(request)` builds the panel (prompt input, scrolling history,
+continue toggle, chat switcher, usage readout, token balance). `request` is a
+callback the bootstrap supplies that invokes `AgentRequestFunction`. The GUI
+renders from `AgentController` and sends intents through `request` — it never holds
+authoritative state.
+
+---
+
+## 9. Secure API key — `ApiKeyStore` & `Crypto` (server)
+
+The OpenRouter key is **encrypted at rest** in the global DataStore and decrypted
+in memory on the server only.
+
+**Provision / rotate the key** from a trusted server-side admin script:
+
+```lua
+local ApiKeyStore = require(ServerScriptService.Server.ApiKeyStore)
+local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...") -- encrypt first
+game:GetService("DataStoreService")
+    :GetDataStore("AgentSystem")
+    :SetAsync("OpenRouterAPIKey", ciphertext)
+```
+
+| Module / function | Description |
+| :--- | :--- |
+| `ApiKeyStore.init()` | Reads + decrypts the key at boot (bounded retries). Returns `true` once cached. |
+| `ApiKeyStore.get()` | Cached **plaintext** key, server-only. |
+| `ApiKeyStore.isReady()` | `true` when a key is loaded. |
+| `ApiKeyStore.encryptForStorage(plaintext)` | Produces the Base64 ciphertext to store. |
+| `Crypto.encrypt(plaintext, passphrase)` / `Crypto.decrypt(ciphertext, passphrase)` | Dependency-free symmetric cipher (nonce + integrity tag); `decrypt` returns `nil` on wrong passphrase/tamper. |
+
+> **Keep the passphrase server-side.** It lives in `src/server/ApiKeyStore.luau`
+> (never `src/shared`, which replicates). Change it before shipping. This protects
+> the key against a DataStore dump; it is defense-in-depth, not a substitute for
+> keeping the passphrase secret.
+
+---
+
+## 10. Types & Constants
+
+Defined in `ReplicatedStorage.AgentsShared.{Types, Constants}`.
+
+```lua
+export type UsageStats = { input: number, output: number, total: number }
+export type ChatMessage = { role: "user" | "assistant" | "system", content: string, timestamp: number }
+export type ChatSummary = { id: string, title: string }
+export type ClientState = {
+    activeChatId: string?,
+    continueSession: boolean,
+    tokenBalance: number,
+    chats: { ChatSummary },
+    messages: { ChatMessage }, -- active chat only
+    lastUsage: UsageStats,
+}
+export type AskResult = { ok: boolean, answer: string?, usage: UsageStats?, reason: string? }
+```
+
+Notable constants (frozen): `CONFIG_DATASTORE = "AgentSystem"`,
+`API_KEY_DATASTORE_KEY = "OpenRouterAPIKey"`, `OPENROUTER_MODEL`,
+`SESSION_RESTORE_WINDOW = 60`, `MIN_TOKENS_TO_ASK`, `MAX_PROMPT_LENGTH`,
+`MAX_CHATS_PER_PLAYER`, `MAX_CONTEXT_MESSAGES`, `SYNC_EVENT`, `REQUEST_FUNCTION`.
+
+---
+
+## 11. Integration checklist (host project)
+
+1. **Vendor the library** as a submodule:
+   ```bash
+   mkdir -p packages
+   git submodule add https://github.com/RBPaimon/agents.git packages/agents
+   ```
+2. **Map the source folders** in your host Rojo project so that:
+   - `packages/agents/src/shared` → `ReplicatedStorage.AgentsShared` *(required exact path)*
+   - `packages/agents/src/server` → somewhere under `ServerScriptService`
+   - `packages/agents/src/client` → somewhere under `StarterPlayer.StarterPlayerScripts`
+3. **Enable HTTP requests** for the place (OpenRouter calls).
+4. **Provision the encrypted key** (see §9).
+5. **Register your categories/tools** on the server at boot (§3).
+6. **Grant tokens** to players via `TokenService.addToken` (§4).
+
+### 11.1 Rojo `default.project.json` (copy-paste excerpt)
+
+```json
+{
+  "name": "your-game",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "AgentsShared": { "$path": "packages/agents/src/shared" }
+    },
+    "ServerScriptService": {
+      "AgentsServer": { "$path": "packages/agents/src/server" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "AgentsClient": { "$path": "packages/agents/src/client" }
+      }
+    }
+  }
+}
+```
+
+With this in place, require paths resolve as:
+
+| Module | Require path |
+| :--- | :--- |
+| `ToolRegistry` / `Types` / `Constants` | `ReplicatedStorage.AgentsShared.*` |
+| `TokenService` / `AgentService` / `ApiKeyStore` | `ServerScriptService.AgentsServer.*` |
+| `AgentController` | `StarterPlayer.StarterPlayerScripts.AgentsClient.AgentController` |
+
+---
+
+## 12. Quick reference
+
+| I want to... | Use | Side |
+| :--- | :--- | :--- |
+| Add a tool category | `ToolRegistry.registerCategory{ id, description }` | Server (boot) |
+| Add a tool | `ToolRegistry.registerTool{ category, id, description, execute }` | Server (boot) |
+| Grant AI tokens | `TokenService.addToken(userId, amount)` | Server |
+| Charge / check tokens | `TokenService.deduct` / `canAfford` / `getBalance` | Server |
+| Run a prompt | `AgentService.process(player, prompt)` | Server |
+| Provision the key | `ApiKeyStore.encryptForStorage(...)` + `SetAsync` | Server (admin) |
+| Read state for UI | `AgentController.getState()` / `onChanged(fn)` | Client |
+| Send a user intent | `AgentRequestFunction:InvokeServer{ action = ... }` | Client |

@@ -239,14 +239,22 @@ networking and no mutation logic**.
 | `onChanged(listener)` | Subscribe `(state)`; called immediately and on every change. Returns unsubscribe. |
 | `applySnapshot(state)` / `applyTokens(balance)` | Fed by the bootstrap from `AgentSyncEvent`; you normally don't call these. |
 
-`AgentGui.mount(request)` builds the panel (prompt input, scrolling history, an
-ON/OFF continue toggle with a hover tooltip, a chat-thread dropdown with inline
-rename, a model dropdown, usage readout, token balance, and — for an authorized
-creator — the OpenRouter token button plus the passphrase/token modals). `request`
-is a callback the bootstrap supplies that invokes `AgentRequestFunction`. The GUI
-renders from `AgentController` and sends intents through `request` — it never holds
-authoritative state. The chat switch dropdown is only interactive when the player
-has more than one thread.
+`AgentGui.mount(request)` builds a three-region panel:
+
+- **Upper — agent config:** title + token balance, a model dropdown, an ON/OFF
+  continue toggle with a hover tooltip, a chat-thread dropdown with inline rename
+  (and a new-chat button), and — for an authorized creator — the OpenRouter token
+  button plus the passphrase/token modals.
+- **Left — chat result:** the scrolling chat history with the usage readout
+  pinned at its foot.
+- **Right — user prompt:** a wide, multi-line prompt box (room for long prompts)
+  and a Send button.
+
+`request` is a callback the bootstrap supplies that invokes `AgentRequestFunction`.
+The GUI renders from `AgentController` and sends intents through `request` — it
+never holds authoritative state. The chat switch dropdown is only interactive when
+the player has more than one thread, and the token balance reads **Unlimited** for
+a creator (creators are never charged tokens).
 
 ---
 

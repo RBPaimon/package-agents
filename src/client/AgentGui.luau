@@ -1,17 +1,23 @@
 --!strict
--- AgentGui builds the player's AI chat panel: a prompt input, a scrolling chat
--- history, a model dropdown, a "continue session" toggle, chat-thread controls
--- (a dropdown to switch threads + inline rename), a usage readout and a token
--- balance. For authorized players (the Universe creator / admins) it also exposes
--- an OpenRouter API-token button and shows two provisioning modals when needed:
--- one for the encryption passphrase, one for the API token.
+-- AgentGui builds the player's AI chat panel. The panel is split into three
+-- regions:
+--
+--   ┌─────────────────────────────┐
+--   │            UPPER            │  Agent config: title + token balance + close,
+--   │                             │  model dropdown, (creator) OpenRouter token
+--   ├──────────────┬──────────────┤  button, chat-thread switcher + rename + new,
+--   │     LEFT     │    RIGHT     │  and the "continue session" toggle.
+--   │ chat result  │ user prompt  │  LEFT  — the scrolling chat history + usage.
+--   └──────────────┴──────────────┘  RIGHT — a wide, multi-line prompt box so the
+--                                            player can type long prompts, + Send.
 --
 -- It is presentation only. It RENDERS from AgentController (the read-only mirror
 -- of server state) and SENDS user intents through the `request` callback handed
 -- in by the bootstrap (which invokes the server RemoteFunction). It never holds
 -- authoritative state: the chat history, token balance, usage, the selected
 -- model, whether the player is a creator and whether a secret is needed all come
--- from the server.
+-- from the server. Creators are not charged tokens, so their balance reads
+-- "Unlimited" rather than a number.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -43,6 +49,19 @@ local COLOR_AI = Color3.fromRGB(44, 48, 58)
 local COLOR_GREEN = Color3.fromRGB(56, 161, 92)
 local COLOR_RED = Color3.fromRGB(176, 64, 72)
 
+-- Layout metrics. The UPPER region stacks its rows with a UIListLayout, so its
+-- height is the sum of the rows plus the gaps between them; the creator-only API
+-- key row adds one more row. The LOWER region fills whatever is left and is split
+-- left/right. render() positions the lower region from the same numbers.
+local PANEL_W = 720
+local PANEL_H = 560
+local PANEL_PAD = 12
+local HEADER_H = 30
+local ROW_H = 28
+local CONTINUE_H = 34
+local UPPER_GAP = 8
+local REGION_GAP = 10
+
 local function corner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, radius)
@@ -64,6 +83,19 @@ local function sidePadding(parent: Instance, amount: number)
 	p.PaddingLeft = UDim.new(0, amount)
 	p.PaddingRight = UDim.new(0, amount)
 	p.Parent = parent
+end
+
+-- Height of the UPPER (agent config) region. The API-key row exists only for a
+-- creator, so it adds a row + a gap to the stack.
+local function upperHeight(isCreator: boolean): number
+	-- header + model + chat + continue (always present)
+	local total = HEADER_H + ROW_H + ROW_H + CONTINUE_H
+	local rows = 4
+	if isCreator then
+		total += ROW_H
+		rows += 1
+	end
+	return total + (rows - 1) * UPPER_GAP
 end
 
 -- Builds the panel and wires it to the controller + request callback. Returns
@@ -103,35 +135,47 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	launcher.Parent = screenGui
 	corner(launcher, 8)
 
-	-- Main panel, hidden until opened. Centered on screen.
+	-- Main panel, hidden until opened. Centered on screen. The panel is wide so
+	-- the side-by-side chat/prompt split has room to breathe.
 	local panel = Instance.new("Frame")
 	panel.Name = "Panel"
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Position = UDim2.fromScale(0.5, 0.5)
-	panel.Size = UDim2.fromOffset(380, 540)
+	panel.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
 	panel.BackgroundColor3 = COLOR_PANEL
 	panel.BorderSizePixel = 0
 	panel.Visible = false
 	panel.Parent = screenGui
 	corner(panel, 12)
-	padding(panel, 12)
+	padding(panel, PANEL_PAD)
 
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 8)
-	layout.Parent = panel
+	-- ── UPPER region: agent config ───────────────────────────────────────────
+	-- Holds the header, model selector, (creator) API-token button, chat-thread
+	-- controls and the continue toggle, stacked by a UIListLayout. Its height is
+	-- set in render() from upperHeight() so the lower region can sit beneath it.
+	local upper = Instance.new("Frame")
+	upper.Name = "Upper"
+	upper.Position = UDim2.new(0, 0, 0, 0)
+	upper.Size = UDim2.new(1, 0, 0, upperHeight(false))
+	upper.BackgroundTransparency = 1
+	upper.Parent = panel
 
-	-- ── Header: title + token balance + close ───────────────────────────────
+	local upperLayout = Instance.new("UIListLayout")
+	upperLayout.FillDirection = Enum.FillDirection.Vertical
+	upperLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	upperLayout.Padding = UDim.new(0, UPPER_GAP)
+	upperLayout.Parent = upper
+
+	-- ── Header: title + token balance + close ────────────────────────────────
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.LayoutOrder = 1
-	header.Size = UDim2.new(1, 0, 0, 26)
+	header.Size = UDim2.new(1, 0, 0, HEADER_H)
 	header.BackgroundTransparency = 1
-	header.Parent = panel
+	header.Parent = upper
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -150, 1, 0)
+	title.Size = UDim2.new(1, -190, 1, 0)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBold
 	title.TextSize = 18
@@ -144,7 +188,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	tokenLabel.Name = "Tokens"
 	tokenLabel.AnchorPoint = Vector2.new(1, 0)
 	tokenLabel.Position = UDim2.new(1, -34, 0, 0)
-	tokenLabel.Size = UDim2.new(0, 116, 1, 0)
+	tokenLabel.Size = UDim2.new(0, 150, 1, 0)
 	tokenLabel.BackgroundTransparency = 1
 	tokenLabel.Font = Enum.Font.GothamMedium
 	tokenLabel.TextSize = 13
@@ -156,7 +200,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local closeButton = Instance.new("TextButton")
 	closeButton.Name = "Close"
 	closeButton.AnchorPoint = Vector2.new(1, 0)
-	closeButton.Position = UDim2.new(1, 0, 0, 0)
+	closeButton.Position = UDim2.new(1, 0, 0, 2)
 	closeButton.Size = UDim2.fromOffset(26, 26)
 	closeButton.BackgroundColor3 = COLOR_INPUT
 	closeButton.BorderSizePixel = 0
@@ -171,9 +215,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local modelRow = Instance.new("Frame")
 	modelRow.Name = "ModelRow"
 	modelRow.LayoutOrder = 2
-	modelRow.Size = UDim2.new(1, 0, 0, 28)
+	modelRow.Size = UDim2.new(1, 0, 0, ROW_H)
 	modelRow.BackgroundTransparency = 1
-	modelRow.Parent = panel
+	modelRow.Parent = upper
 
 	local modelLabel = Instance.new("TextLabel")
 	modelLabel.Size = UDim2.new(0, 52, 1, 0)
@@ -241,12 +285,12 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	end
 
 	-- ── OpenRouter API-token controls (creator/admin only) ───────────────────
-	-- This row is parented into the panel only for an authorized player (see
-	-- render), so non-creators never see it and the layout reserves no space.
+	-- This row is parented into the upper region only for an authorized player
+	-- (see render), so non-creators never see it and the layout reserves no space.
 	local apiKeyRow = Instance.new("Frame")
 	apiKeyRow.Name = "ApiKeyRow"
 	apiKeyRow.LayoutOrder = 3
-	apiKeyRow.Size = UDim2.new(1, 0, 0, 28)
+	apiKeyRow.Size = UDim2.new(1, 0, 0, ROW_H)
 	apiKeyRow.BackgroundTransparency = 1
 
 	local apiKeyLabel = Instance.new("TextLabel")
@@ -276,9 +320,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local chatBar = Instance.new("Frame")
 	chatBar.Name = "ChatBar"
 	chatBar.LayoutOrder = 4
-	chatBar.Size = UDim2.new(1, 0, 0, 28)
+	chatBar.Size = UDim2.new(1, 0, 0, ROW_H)
 	chatBar.BackgroundTransparency = 1
-	chatBar.Parent = panel
+	chatBar.Parent = upper
 
 	-- The chat dropdown shows the active thread and (when there is more than one)
 	-- opens a menu to switch. With a single chat there is nothing to switch to, so
@@ -324,7 +368,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	renameButton.Name = "Rename"
 	renameButton.AnchorPoint = Vector2.new(1, 0)
 	renameButton.Position = UDim2.new(1, -32, 0, 0)
-	renameButton.Size = UDim2.fromOffset(48, 28)
+	renameButton.Size = UDim2.fromOffset(48, ROW_H)
 	renameButton.BackgroundColor3 = COLOR_INPUT
 	renameButton.BorderSizePixel = 0
 	renameButton.Font = Enum.Font.GothamMedium
@@ -338,7 +382,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	newChatButton.Name = "NewChat"
 	newChatButton.AnchorPoint = Vector2.new(1, 0)
 	newChatButton.Position = UDim2.new(1, 0, 0, 0)
-	newChatButton.Size = UDim2.fromOffset(28, 28)
+	newChatButton.Size = UDim2.fromOffset(ROW_H, ROW_H)
 	newChatButton.BackgroundColor3 = COLOR_ACCENT
 	newChatButton.BorderSizePixel = 0
 	newChatButton.Font = Enum.Font.GothamBold
@@ -398,99 +442,39 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		end
 	end
 
-	-- ── Scrolling chat history ───────────────────────────────────────────────
-	local scroller = Instance.new("ScrollingFrame")
-	scroller.Name = "History"
-	scroller.LayoutOrder = 5
-	scroller.Size = UDim2.new(1, 0, 1, -180)
-	scroller.BackgroundColor3 = COLOR_BG
-	scroller.BorderSizePixel = 0
-	scroller.ScrollBarThickness = 6
-	scroller.ScrollBarImageColor3 = COLOR_ACCENT
-	scroller.CanvasSize = UDim2.new()
-	scroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroller.Parent = panel
-	corner(scroller, 8)
+	-- ── Continue-session toggle ──────────────────────────────────────────────
+	-- ON => the prompt continues the same conversation; OFF => each prompt stands
+	-- alone. A hover tooltip explains it. Lives in the config region.
+	local continueRow = Instance.new("Frame")
+	continueRow.Name = "ContinueRow"
+	continueRow.LayoutOrder = 5
+	continueRow.Size = UDim2.new(1, 0, 0, CONTINUE_H)
+	continueRow.BackgroundTransparency = 1
+	continueRow.Parent = upper
 
-	local historyLayout = Instance.new("UIListLayout")
-	historyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	historyLayout.Padding = UDim.new(0, 6)
-	historyLayout.Parent = scroller
-	local historyPad = Instance.new("UIPadding")
-	historyPad.PaddingTop = UDim.new(0, 6)
-	historyPad.PaddingBottom = UDim.new(0, 6)
-	historyPad.PaddingLeft = UDim.new(0, 6)
-	historyPad.PaddingRight = UDim.new(0, 6)
-	historyPad.Parent = scroller
+	local continueLabel = Instance.new("TextLabel")
+	continueLabel.Size = UDim2.new(1, -100, 1, 0)
+	continueLabel.BackgroundTransparency = 1
+	continueLabel.Font = Enum.Font.GothamMedium
+	continueLabel.TextSize = 13
+	continueLabel.TextColor3 = COLOR_MUTED
+	continueLabel.TextXAlignment = Enum.TextXAlignment.Left
+	continueLabel.Text = "Continue session:"
+	continueLabel.Parent = continueRow
 
-	-- ── Usage readout ────────────────────────────────────────────────────────
-	local usageLabel = Instance.new("TextLabel")
-	usageLabel.Name = "Usage"
-	usageLabel.LayoutOrder = 6
-	usageLabel.Size = UDim2.new(1, 0, 0, 18)
-	usageLabel.BackgroundTransparency = 1
-	usageLabel.Font = Enum.Font.Gotham
-	usageLabel.TextSize = 13
-	usageLabel.TextColor3 = COLOR_MUTED
-	usageLabel.TextXAlignment = Enum.TextXAlignment.Left
-	usageLabel.Text = "Input: 0 | Output: 0 | Total: 0"
-	usageLabel.Parent = panel
-
-	-- ── Input row: prompt + continue toggle + send ───────────────────────────
-	local inputRow = Instance.new("Frame")
-	inputRow.Name = "InputRow"
-	inputRow.LayoutOrder = 7
-	inputRow.Size = UDim2.new(1, 0, 0, 40)
-	inputRow.BackgroundTransparency = 1
-	inputRow.Parent = panel
-
-	local promptBox = Instance.new("TextBox")
-	promptBox.Name = "Prompt"
-	promptBox.Size = UDim2.new(1, -168, 1, 0)
-	promptBox.BackgroundColor3 = COLOR_INPUT
-	promptBox.BorderSizePixel = 0
-	promptBox.Font = Enum.Font.Gotham
-	promptBox.TextSize = 14
-	promptBox.TextColor3 = COLOR_TEXT
-	promptBox.PlaceholderText = "Ask the AI..."
-	promptBox.PlaceholderColor3 = COLOR_MUTED
-	promptBox.Text = ""
-	promptBox.ClearTextOnFocus = false
-	promptBox.TextXAlignment = Enum.TextXAlignment.Left
-	promptBox.TextTruncate = Enum.TextTruncate.AtEnd
-	promptBox.Parent = inputRow
-	corner(promptBox, 8)
-	sidePadding(promptBox, 10)
-
-	-- Continue Session toggle: ON => green, OFF => red. The hover tooltip explains
-	-- that ON makes a prompt continue the same conversation.
 	local toggleButton = Instance.new("TextButton")
 	toggleButton.Name = "ContinueToggle"
-	toggleButton.AnchorPoint = Vector2.new(1, 0)
-	toggleButton.Position = UDim2.new(1, -64, 0, 0)
-	toggleButton.Size = UDim2.fromOffset(90, 40)
+	toggleButton.AnchorPoint = Vector2.new(1, 0.5)
+	toggleButton.Position = UDim2.new(1, 0, 0.5, 0)
+	toggleButton.Size = UDim2.fromOffset(90, 30)
 	toggleButton.BackgroundColor3 = COLOR_RED
 	toggleButton.BorderSizePixel = 0
 	toggleButton.Font = Enum.Font.GothamBold
 	toggleButton.TextSize = 15
 	toggleButton.TextColor3 = COLOR_TEXT
 	toggleButton.Text = "OFF"
-	toggleButton.Parent = inputRow
+	toggleButton.Parent = continueRow
 	corner(toggleButton, 8)
-
-	local sendButton = Instance.new("TextButton")
-	sendButton.Name = "Send"
-	sendButton.AnchorPoint = Vector2.new(1, 0)
-	sendButton.Position = UDim2.new(1, 0, 0, 0)
-	sendButton.Size = UDim2.fromOffset(58, 40)
-	sendButton.BackgroundColor3 = COLOR_ACCENT
-	sendButton.BorderSizePixel = 0
-	sendButton.Font = Enum.Font.GothamBold
-	sendButton.TextSize = 14
-	sendButton.TextColor3 = COLOR_TEXT
-	sendButton.Text = "Send"
-	sendButton.Parent = inputRow
-	corner(sendButton, 8)
 
 	-- Hover tooltip for the continue toggle (floats above it on the overlay).
 	local tooltip = Instance.new("TextLabel")
@@ -513,6 +497,105 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	tooltip.Parent = overlayGui
 	corner(tooltip, 6)
 	padding(tooltip, 8)
+
+	-- ── LOWER region: chat result (left) + user prompt (right) ───────────────
+	-- Positioned/sized in render() to sit beneath the upper region.
+	local lower = Instance.new("Frame")
+	lower.Name = "Lower"
+	lower.Position = UDim2.new(0, 0, 0, upperHeight(false) + REGION_GAP)
+	lower.Size = UDim2.new(1, 0, 1, -(upperHeight(false) + REGION_GAP))
+	lower.BackgroundTransparency = 1
+	lower.Parent = panel
+
+	-- LEFT: the scrolling chat history plus the usage readout pinned at its foot.
+	local leftPanel = Instance.new("Frame")
+	leftPanel.Name = "ChatResult"
+	leftPanel.Position = UDim2.new(0, 0, 0, 0)
+	leftPanel.Size = UDim2.new(0.5, -REGION_GAP / 2, 1, 0)
+	leftPanel.BackgroundTransparency = 1
+	leftPanel.Parent = lower
+
+	local scroller = Instance.new("ScrollingFrame")
+	scroller.Name = "History"
+	scroller.Position = UDim2.new(0, 0, 0, 0)
+	scroller.Size = UDim2.new(1, 0, 1, -24)
+	scroller.BackgroundColor3 = COLOR_BG
+	scroller.BorderSizePixel = 0
+	scroller.ScrollBarThickness = 6
+	scroller.ScrollBarImageColor3 = COLOR_ACCENT
+	scroller.CanvasSize = UDim2.new()
+	scroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroller.Parent = leftPanel
+	corner(scroller, 8)
+
+	local historyLayout = Instance.new("UIListLayout")
+	historyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	historyLayout.Padding = UDim.new(0, 6)
+	historyLayout.Parent = scroller
+	local historyPad = Instance.new("UIPadding")
+	historyPad.PaddingTop = UDim.new(0, 6)
+	historyPad.PaddingBottom = UDim.new(0, 6)
+	historyPad.PaddingLeft = UDim.new(0, 6)
+	historyPad.PaddingRight = UDim.new(0, 6)
+	historyPad.Parent = scroller
+
+	local usageLabel = Instance.new("TextLabel")
+	usageLabel.Name = "Usage"
+	usageLabel.AnchorPoint = Vector2.new(0, 1)
+	usageLabel.Position = UDim2.new(0, 0, 1, 0)
+	usageLabel.Size = UDim2.new(1, 0, 0, 18)
+	usageLabel.BackgroundTransparency = 1
+	usageLabel.Font = Enum.Font.Gotham
+	usageLabel.TextSize = 13
+	usageLabel.TextColor3 = COLOR_MUTED
+	usageLabel.TextXAlignment = Enum.TextXAlignment.Left
+	usageLabel.Text = "Input: 0 | Output: 0 | Total: 0"
+	usageLabel.Parent = leftPanel
+
+	-- RIGHT: a wide, multi-line prompt box (room for long prompts) + a Send button
+	-- spanning the foot.
+	local rightPanel = Instance.new("Frame")
+	rightPanel.Name = "UserPrompt"
+	rightPanel.Position = UDim2.new(0.5, REGION_GAP / 2, 0, 0)
+	rightPanel.Size = UDim2.new(0.5, -REGION_GAP / 2, 1, 0)
+	rightPanel.BackgroundTransparency = 1
+	rightPanel.Parent = lower
+
+	local promptBox = Instance.new("TextBox")
+	promptBox.Name = "Prompt"
+	promptBox.Position = UDim2.new(0, 0, 0, 0)
+	promptBox.Size = UDim2.new(1, 0, 1, -48)
+	promptBox.BackgroundColor3 = COLOR_INPUT
+	promptBox.BorderSizePixel = 0
+	promptBox.Font = Enum.Font.Gotham
+	promptBox.TextSize = 14
+	promptBox.TextColor3 = COLOR_TEXT
+	promptBox.PlaceholderText = "Ask the AI anything… long prompts welcome. Enter adds a new line; press Send when ready."
+	promptBox.PlaceholderColor3 = COLOR_MUTED
+	promptBox.Text = ""
+	promptBox.ClearTextOnFocus = false
+	promptBox.MultiLine = true
+	promptBox.ClipsDescendants = true
+	promptBox.TextWrapped = true
+	promptBox.TextXAlignment = Enum.TextXAlignment.Left
+	promptBox.TextYAlignment = Enum.TextYAlignment.Top
+	promptBox.Parent = rightPanel
+	corner(promptBox, 8)
+	padding(promptBox, 10)
+
+	local sendButton = Instance.new("TextButton")
+	sendButton.Name = "Send"
+	sendButton.AnchorPoint = Vector2.new(0, 1)
+	sendButton.Position = UDim2.new(0, 0, 1, 0)
+	sendButton.Size = UDim2.new(1, 0, 0, 40)
+	sendButton.BackgroundColor3 = COLOR_ACCENT
+	sendButton.BorderSizePixel = 0
+	sendButton.Font = Enum.Font.GothamBold
+	sendButton.TextSize = 15
+	sendButton.TextColor3 = COLOR_TEXT
+	sendButton.Text = "Send"
+	sendButton.Parent = rightPanel
+	corner(sendButton, 8)
 
 	-- ── Passphrase modal (overlay; shown only to authorized players) ─────────
 	local backdrop = Instance.new("Frame")
@@ -888,7 +971,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	end
 
 	local function render(state: ClientState)
-		tokenLabel.Text = string.format("Tokens: %d", state.tokenBalance)
+		-- Creators are never charged tokens (they bypass the gate and the per-request
+		-- charge server-side), so show their balance as Unlimited rather than a count.
+		tokenLabel.Text = if state.isCreator then "Tokens: Unlimited" else string.format("Tokens: %d", state.tokenBalance)
 		usageLabel.Text = string.format(
 			"Input: %d | Output: %d | Total: %d",
 			state.lastUsage.input,
@@ -901,12 +986,16 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		-- Passphrase modal: visible only when the server says this player needs it.
 		backdrop.Visible = state.needsPassphrase
 
-		-- API-token affordances are creator-only. Parent the row once (so the layout
-		-- reserves space for it only then) and size the history accordingly.
+		-- API-token affordances are creator-only. Parent the row once (so the upper
+		-- layout reserves space for it only then) and resize the two regions so the
+		-- lower split sits beneath the taller config area.
 		if state.isCreator and apiKeyRow.Parent == nil then
-			apiKeyRow.Parent = panel
+			apiKeyRow.Parent = upper
 		end
-		scroller.Size = UDim2.new(1, 0, 1, if state.isCreator then -216 else -180)
+		local upperH = upperHeight(state.isCreator)
+		upper.Size = UDim2.new(1, 0, 0, upperH)
+		lower.Position = UDim2.new(0, 0, 0, upperH + REGION_GAP)
+		lower.Size = UDim2.new(1, 0, 1, -(upperH + REGION_GAP))
 		apiKeyButton.Text = if state.needsApiKey then "Set OpenRouter Token" else "Change OpenRouter Token"
 
 		-- Auto-open the API-token modal the first time a key becomes needed.
@@ -967,12 +1056,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		end)
 	end
 
+	-- Send is the only submit for the wide prompt box: it is multi-line, so Enter
+	-- inserts a newline (long prompts welcome) rather than sending.
 	sendButton.Activated:Connect(submitPrompt)
-	promptBox.FocusLost:Connect(function(enterPressed: boolean)
-		if enterPressed then
-			submitPrompt()
-		end
-	end)
 
 	toggleButton.Activated:Connect(function()
 		-- Optimistic visual flip for snappy feedback; the server snapshot

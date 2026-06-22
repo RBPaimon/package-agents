@@ -57,9 +57,13 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   `OpenRouterClient` (HTTP), `AgentService` (the 3-step workflow), `Networking`
   (server-authoritative remotes), and the bootstrap.
 * **`src/client/`** — The read-only chat GUI: `AgentController` (mirrors server
-  state) and `AgentGui` (prompt input, scrolling history, ON/OFF continue toggle
-  with a hover tooltip, a chat-thread dropdown with inline rename, usage readout,
-  and — for the creator — the OpenRouter token button/modals).
+  state) and `AgentGui`, a three-region panel — an **upper** agent-config bar
+  (title + token balance, model dropdown, ON/OFF continue toggle with a hover
+  tooltip, a chat-thread dropdown with inline rename, and — for the creator — the
+  OpenRouter token button/modals), a **left** scrolling chat history with the
+  usage readout, and a **right** wide multi-line prompt box + Send for long
+  prompts. The creator's balance shows as **Unlimited** (creators are never
+  charged tokens).
 * **`src/shared/`** — The bridge: `ToolRegistry`, `Types`, `Constants`, and the
   RemoteEvent/RemoteFunction names. **No secrets ever live here** (it replicates).
 * **`aftman.toml`** — Pins toolchain versions (Rojo `rojo-rbx/rojo@7.7.0-rc.1`).

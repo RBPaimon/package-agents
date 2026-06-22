@@ -41,13 +41,9 @@ local Constants = {
 	OPENROUTER_REFERER = "https://github.com/RBPaimon/agents",
 	OPENROUTER_TITLE = "RBPaimon Agents",
 
-	-- ── Session persistence (SessionManager) ──
-	-- Chat memory lives in server RAM while the player is in-game. On leave it
-	-- is snapshotted to this DataStore with an os.time() timestamp; on rejoin it
-	-- is restored only if it is younger than SESSION_RESTORE_WINDOW seconds.
-	SESSION_DATASTORE = "AgentSessions_v1",
-	SESSION_KEY_PREFIX = "Player_",
-	SESSION_RESTORE_WINDOW = 60, -- seconds; stale sessions are discarded
+	-- ── Sessions (SessionManager) ──
+	-- Chat memory lives ONLY in server RAM; it is never written to a DataStore, so
+	-- it does not survive a player leaving, rejoining, or a server restart.
 
 	-- ── Token economy (TokenService) ──
 	-- AI usage tokens are the currency players spend to ask questions. Balances

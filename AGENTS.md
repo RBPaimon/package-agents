@@ -45,7 +45,7 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 
 * **Strict Luau Typing:** All Luau files (`.luau`) MUST begin with `--!strict`. You must explicitly declare types for variables, function parameters, return values, and exported module tables.
 * **Structural Placement:** Before writing any code, verify its correct location based on the Client-Server separation model:
-  * `src/server/` for backend logic: the secure API-key store, the token economy, the cross-server session manager, the OpenRouter HTTP client, and the 3-step `AgentService`.
+  * `src/server/` for backend logic: the secure API-key store, the token economy, the in-memory session manager, the OpenRouter HTTP client, and the 3-step `AgentService`.
   * `src/client/` for the read-only chat GUI and the controller that mirrors server state.
   * `src/shared/` for the `ToolRegistry`, shared Types, Constants, and the RemoteEvent/RemoteFunction names.
 * **Secure API Key (CRITICAL):** The OpenRouter API key MUST NEVER be hardcoded and MUST NEVER be placed in `src/shared` (which replicates to clients). It is stored **encrypted at rest** in the global DataStore (`DataStoreService:GetDataStore("AgentSystem"):GetAsync("OpenRouterAPIKey")`), fetched once at boot, **decrypted server-side** (`Crypto`/`ApiKeyStore`), and cached in memory.
@@ -55,6 +55,6 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 * **Server-Authoritative AI Workflow:** The 3-step workflow (Category → Tool → Execute & Answer) runs ONLY on the server. Tool `execute` functions run server-side and must `pcall`-guard external work. Always aggregate `prompt_tokens`, `completion_tokens`, and `total_tokens` across all three steps and charge the player's tokens from the result.
 * **Internal Input Validation:** Validate ALL inbound data. Player prompts are screened (type, emptiness, length) before reaching the AI; token amounts passed by other packages (e.g. via `TokenService.addToken`) are checked against NaN, infinity, negatives, non-integers, and overflow before any mutation.
 * **Strict Tool Registry:** Registering a category or tool whose id already exists MUST raise an error. Tools must name an already-registered category. Ids are lowercase so AI output maps unambiguously.
-* **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`, `SessionManager`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. The `SessionManager` enforces the 1-minute cross-server restore window.
+* **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. Chat sessions are NOT persisted — `SessionManager` keeps them in RAM only and never touches a DataStore.
 * **Modularity:** Avoid monolithic scripts. Break complex logic into smaller, single-responsibility `ModuleScript` files.
 * **Non-Blocking Critical Paths:** Do not yield (e.g., `task.wait()`) inside transactional logic or tight loops unless explicitly wrapping a Roblox DataStore or HttpService asynchronous call.

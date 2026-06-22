@@ -1,20 +1,12 @@
 --!strict
--- SessionManager owns players' chat memory. Sessions live in SERVER RAM while
--- the player is in-game (so an active conversation never blinks out), and a
--- short DataStore-backed window carries them across a teleport or quick rejoin.
---
--- Cross-server / rejoin persistence (the exact rule from the spec):
---   * On PlayerRemoving we snapshot the player's chats to the DataStore tagged
---     with os.time().
---   * On PlayerAdded we read it back. If os.time() - savedAt <= 60 (one minute)
---     we restore the chats into memory; otherwise the history is stale and is
---     cleared (a fresh session starts, and the old blob is overwritten on the
---     next save).
+-- SessionManager owns players' chat memory. Sessions live ONLY in SERVER RAM:
+-- a fresh session is created when a player joins and dropped when they leave.
+-- Chat history is intentionally NOT persisted to any DataStore, so it never
+-- survives a leave, rejoin, or server restart.
 --
 -- Each player may hold several concurrent chat threads (Chat IDs). All of this
 -- is server-authoritative; the client only ever receives a read-only view.
 
-local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -53,11 +45,6 @@ type AuthFlags = {
 local SessionManager = {}
 
 local states: { [number]: PlayerState } = {}
-local store: DataStore? = nil
-
-local function keyFor(userId: number): string
-	return Constants.SESSION_KEY_PREFIX .. userId
-end
 
 -- True only for a model on the server-side allowlist; never trust a client value.
 local function isAllowedModel(model: any): boolean
@@ -66,21 +53,6 @@ end
 
 local function zeroUsage(): UsageStats
 	return { input = 0, output = 0, total = 0 }
-end
-
--- Bounded-retry wrapper for DataStore calls. (false, nil) once exhausted.
-local function withRetry(label: string, fn: () -> any): (boolean, any)
-	for attempt = 1, Constants.MAX_RETRIES do
-		local ok, result = pcall(fn)
-		if ok then
-			return true, result
-		end
-		warn(string.format("[agents] %s failed (attempt %d/%d): %s", label, attempt, Constants.MAX_RETRIES, tostring(result)))
-		if attempt < Constants.MAX_RETRIES then
-			task.wait(Constants.RETRY_BASE * 2 ^ (attempt - 1))
-		end
-	end
-	return false, nil
 end
 
 local function newChatSession(): ChatSession
@@ -94,15 +66,6 @@ local function newChatSession(): ChatSession
 	}
 end
 
--- Validates a value loaded from the DataStore actually looks like a ChatSession
--- before we trust it (persisted blobs can be old or corrupt).
-local function isValidChat(value: any): boolean
-	return type(value) == "table"
-		and type(value.id) == "string"
-		and type(value.title) == "string"
-		and type(value.messages) == "table"
-end
-
 -- Inserts a chat into a player's state (map + order), as active if requested.
 local function addChat(state: PlayerState, chat: ChatSession, makeActive: boolean)
 	state.chats[chat.id] = chat
@@ -112,15 +75,13 @@ local function addChat(state: PlayerState, chat: ChatSession, makeActive: boolea
 	end
 end
 
--- Configures the store. Call once at boot.
-function SessionManager.setup()
-	store = DataStoreService:GetDataStore(Constants.SESSION_DATASTORE)
-end
+-- Sessions are in-memory only, so there is nothing to configure. Kept for a
+-- stable bootstrap API (symmetry with the persisted services).
+function SessionManager.setup() end
 
--- Loads a player's sessions, applying the 1-minute restore window. Always
--- leaves the player with at least one active chat.
+-- Starts a fresh in-memory session for the player with a single active chat.
+-- Nothing is read from a DataStore — chat history never carries across joins.
 function SessionManager.load(player: Player)
-	local userId = player.UserId
 	local state: PlayerState = {
 		chats = {},
 		order = {},
@@ -129,82 +90,14 @@ function SessionManager.load(player: Player)
 		model = Constants.DEFAULT_MODEL,
 		lastUsage = zeroUsage(),
 	}
-
-	local activeStore = store
-	if activeStore ~= nil then
-		local ok, saved = withRetry("session load(" .. keyFor(userId) .. ")", function()
-			return activeStore:GetAsync(keyFor(userId))
-		end)
-
-		-- Restore only if the snapshot is well-formed AND within the window.
-		if ok and type(saved) == "table" and type(saved.savedAt) == "number" then
-			local age = os.time() - saved.savedAt
-			if age <= Constants.SESSION_RESTORE_WINDOW and type(saved.chats) == "table" then
-				if type(saved.continueSession) == "boolean" then
-					state.continueSession = saved.continueSession
-				end
-				-- Only restore a model still on the allowlist; else keep default.
-				if isAllowedModel(saved.model) then
-					state.model = saved.model
-				end
-				for _, chat in saved.chats do
-					if isValidChat(chat) then
-						addChat(state, chat, false)
-					end
-				end
-				if saved.activeChatId ~= nil and state.chats[saved.activeChatId] ~= nil then
-					state.activeChatId = saved.activeChatId
-				end
-			end
-			-- else: stale (older than the window) — history is intentionally dropped.
-		end
-	end
-
-	-- Guarantee an active chat exists (fresh player, stale history, or empty restore).
-	if state.activeChatId == nil or state.chats[state.activeChatId] == nil then
-		if #state.order > 0 then
-			state.activeChatId = state.order[1]
-		else
-			addChat(state, newChatSession(), true)
-		end
-	end
-
-	states[userId] = state
+	addChat(state, newChatSession(), true)
+	states[player.UserId] = state
 end
 
--- Snapshots a player's sessions to the DataStore with an os.time() timestamp,
--- then drops them from memory. Called on leave / BindToClose.
+-- Drops a player's in-memory session on leave. Nothing is written out, so the
+-- chat history is simply discarded.
 function SessionManager.unload(userId: number)
-	local state = states[userId]
 	states[userId] = nil
-	local activeStore = store
-	if state == nil or activeStore == nil then
-		return
-	end
-
-	-- Serialise chats in stable order.
-	local chats: { ChatSession } = {}
-	for _, chatId in state.order do
-		local chat = state.chats[chatId]
-		if chat ~= nil then
-			table.insert(chats, chat)
-		end
-	end
-
-	local payload: Types.SavedSessions = {
-		savedAt = os.time(),
-		activeChatId = state.activeChatId,
-		continueSession = state.continueSession,
-		model = state.model,
-		chats = chats,
-	}
-
-	withRetry("session save(" .. keyFor(userId) .. ")", function()
-		activeStore:UpdateAsync(keyFor(userId), function()
-			return payload
-		end)
-		return nil
-	end)
 end
 
 function SessionManager.hasSession(userId: number): boolean

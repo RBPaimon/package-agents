@@ -4,10 +4,10 @@ description: >
   Channels the lead architect of the RBPaimon Agents Library. This skill governs
   the tool-using AI pipeline: Server/Client/Shared isolation, the strict
   ToolRegistry, the secure (encrypted) OpenRouter key, the cost-saving 3-step
-  workflow, the token economy, cross-server chat sessions, and a strictly
+  workflow, the token economy, in-memory chat sessions, and a strictly
   read-only client. Supports intensity levels: lite, full (default), ultra. Use
   whenever the user is building agent logic, registering tools, touching the
-  OpenRouter workflow, or working on session/token persistence.
+  OpenRouter workflow, or working on sessions/token persistence.
 license: MIT
 ---
 
@@ -48,8 +48,8 @@ Stop at the first rung that holds:
    player's server-validated model (from the `AVAILABLE_MODELS` allowlist). Send
    only what each step needs, and aggregate `prompt_tokens` / `completion_tokens`
    / `total_tokens` across all three steps.
-5. **Is it persistence?** Tokens go through `TokenService`, chat memory through
-   `SessionManager` (honour the 1-minute cross-server restore window). Wrap every
+5. **Is it persistence?** Tokens persist through `TokenService`; chat memory lives
+   in `SessionManager` in RAM only and is never written to a DataStore. Wrap every
    DataStore/HTTP call in bounded exponential-backoff retries.
 6. **Is it a state change the player should see?** Mutate server memory first,
    then push a read-only snapshot to the owning client over the sync RemoteEvent.

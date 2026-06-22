@@ -34,7 +34,7 @@ A **server-authoritative** AI agent with a strictly **read-only client**.
   │ (client mirror)│              ▼                           │ (decrypt key) │
   └──────┬───────┘        ┌───────────────┐                   └──────────────┘
          │ render         │ TokenService  │  charge / grant
-         ▼                │ SessionManager│  chat memory (1-min restore)
+         ▼                │ SessionManager│  chat memory (RAM only)
   ┌──────────────┐        └───────────────┘
   │   AgentGui    │
   │ (read-only UI)│
@@ -144,15 +144,11 @@ bootstrap; you do not call them.
 
 ## 5. Chat sessions — `SessionManager` (server)
 
-Owns multi-thread chat memory and the cross-server restore window. Driven by the
-bootstrap; documented for completeness.
+Owns multi-thread chat memory. Driven by the bootstrap; documented for completeness.
 
-- **In-memory while in-game**, so an active conversation never blinks out.
-- **On leave**, chats are snapshotted to the `AgentSessions_v1` DataStore tagged
-  with `os.time()`.
-- **On join**, the snapshot is restored only if `os.time() - savedAt <= 60`
-  (one minute); otherwise the history is cleared.
-- **Multiple chat threads** per player (Chat IDs), with round-robin switching.
+- **In server RAM only** — chat history is **never persisted**. A fresh session
+  with one chat is created on join and discarded on leave or server restart.
+- **Multiple chat threads** per player (Chat IDs), switchable and renamable.
 
 Key functions: `newChat`, `switchChat(chatId)`, `cycleChat`,
 `renameChat(chatId, title)` (validates ownership + a non-empty, length-capped
@@ -325,8 +321,8 @@ Notable constants (frozen): `CONFIG_DATASTORE = "AgentSystem"`,
 `PASSPHRASE_DATASTORE_KEY = "EncryptionPassphrase"`,
 `DEFAULT_MODEL = "deepseek/deepseek-v4-flash"`,
 `AVAILABLE_MODELS = { "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "openai/gpt-4o-mini" }`,
-`SESSION_RESTORE_WINDOW = 60`, `MIN_TOKENS_TO_ASK`, `MAX_PROMPT_LENGTH`,
-`MAX_CHATS_PER_PLAYER`, `MAX_CONTEXT_MESSAGES`, `SYNC_EVENT`, `REQUEST_FUNCTION`.
+`MIN_TOKENS_TO_ASK`, `MAX_PROMPT_LENGTH`, `MAX_CHATS_PER_PLAYER`,
+`MAX_CONTEXT_MESSAGES`, `MAX_CHAT_TITLE_LENGTH`, `SYNC_EVENT`, `REQUEST_FUNCTION`.
 
 The client reads `AVAILABLE_MODELS` directly to populate the model dropdown; the
 server validates any `setModel` against the same list.

@@ -36,10 +36,10 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
 * **Player Token Economy:** A `TokenService` tracks the AI-usage tokens players
   spend to ask questions. Other packages (e.g. `economy`) grant tokens via the
   exported `TokenService.addToken(playerId, amount)`; usage is deducted per request.
-* **Cross-Server Sessions:** A `SessionManager` keeps chat memory in server RAM and
-  carries it across teleports/rejoins via a DataStore snapshot — restored only if
-  it is younger than one minute, otherwise cleared. Supports multiple chat threads
-  the player can switch between (a dropdown) and rename.
+* **In-Memory Sessions:** A `SessionManager` keeps chat memory in server RAM only.
+  Chat history is **never persisted** — it is created fresh on join and discarded on
+  leave or server restart. Supports multiple chat threads the player can switch
+  between (a dropdown) and rename.
 * **Read-Only Client Separation:** Strict boundaries where the client side is
   designed to be purely read-only, existing solely to observe state changes and
   update the GUI.
@@ -53,7 +53,7 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
 ## 📁 Project Structure
 
 * **`src/server/`** — Backend logic: `ApiKeyStore` + `Crypto` (encrypted key),
-  `TokenService` (token economy), `SessionManager` (cross-server chat memory),
+  `TokenService` (token economy), `SessionManager` (in-memory chat memory),
   `OpenRouterClient` (HTTP), `AgentService` (the 3-step workflow), `Networking`
   (server-authoritative remotes), and the bootstrap.
 * **`src/client/`** — The read-only chat GUI: `AgentController` (mirrors server

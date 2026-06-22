@@ -58,23 +58,14 @@ export type ChatMessage = {
 	timestamp: number,
 }
 
--- A single chat thread. Players may hold several concurrently (Chat IDs).
+-- A single chat thread. Players may hold several concurrently (Chat IDs). These
+-- live only in server RAM and are never persisted.
 export type ChatSession = {
 	id: ChatId,
 	title: string,
 	messages: { ChatMessage },
 	createdAt: number,
 	updatedAt: number,
-}
-
--- The persisted envelope written on PlayerRemoving. `savedAt` drives the
--- 1-minute rejoin window: on load, sessions older than the window are dropped.
-export type SavedSessions = {
-	savedAt: number,
-	activeChatId: ChatId?,
-	continueSession: boolean,
-	model: string?,
-	chats: { ChatSession },
 }
 
 -- Lightweight chat descriptor sent to the client for the thread switcher.

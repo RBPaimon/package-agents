@@ -58,3 +58,28 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 * **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. Chat sessions are NOT persisted — `SessionManager` keeps them in RAM only and never touches a DataStore.
 * **Modularity:** Avoid monolithic scripts. Break complex logic into smaller, single-responsibility `ModuleScript` files.
 * **Non-Blocking Critical Paths:** Do not yield (e.g., `task.wait()`) inside transactional logic or tight loops unless explicitly wrapping a Roblox DataStore or HttpService asynchronous call.
+
+# Agent Instructions
+
+**Strict Rule:** Agents must ask for the user's approval before editing `AGENTS.md` or `SKILLS.md`.
+
+The root `AGENTS.md` and `SKILLS.md` files must remain universally applicable to the entire repository. If you conceptualize a new instruction or skill that is specific to a certain context and not universal, create it within the `.agents/` or `.skills/` directories instead.
+
+**Directory Structure:**
+- `.agents/{type}/{name}.md`
+- `.skills/{type}/{name}.md`
+
+Both directories must contain a central index (`.agents/README.md` and `.skills/README.md`) so that agents can load only the specific resources they need.
+
+**Examples:**
+- `.agents/rules/credential.md`
+- `.agents/git/rules.md`
+- `.agents/git/workflows.md`
+- `.skills/db/structure.md`
+- `.skills/workflows/caching.md`
+- `.skills/models/structure.md`
+
+## Suggesting New Content
+
+While working, if you discover a useful idea, rule, or skill that could improve `AGENTS.md` or `SKILLS.md`:
+Do not apply the changes immediately. Instead, upon finishing your current task, suggest the new additions to the user and allow them to decide whether to integrate them.

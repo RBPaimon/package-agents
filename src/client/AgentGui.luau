@@ -286,8 +286,8 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local chatDropdown = Instance.new("TextButton")
 	chatDropdown.Name = "ChatDropdown"
 	chatDropdown.Position = UDim2.new(0, 0, 0, 0)
-	chatDropdown.Size = UDim2.new(1, -64, 1, 0)
-	chatDropdown.BackgroundColor3 = COLOR_BG
+	chatDropdown.Size = UDim2.new(1, -84, 1, 0)
+	chatDropdown.BackgroundColor3 = COLOR_INPUT
 	chatDropdown.BorderSizePixel = 0
 	chatDropdown.Font = Enum.Font.Gotham
 	chatDropdown.TextSize = 13
@@ -303,7 +303,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local renameBox = Instance.new("TextBox")
 	renameBox.Name = "RenameBox"
 	renameBox.Position = UDim2.new(0, 0, 0, 0)
-	renameBox.Size = UDim2.new(1, -64, 1, 0)
+	renameBox.Size = UDim2.new(1, -84, 1, 0)
 	renameBox.BackgroundColor3 = COLOR_INPUT
 	renameBox.BorderSizePixel = 0
 	renameBox.Font = Enum.Font.Gotham
@@ -324,13 +324,13 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	renameButton.Name = "Rename"
 	renameButton.AnchorPoint = Vector2.new(1, 0)
 	renameButton.Position = UDim2.new(1, -32, 0, 0)
-	renameButton.Size = UDim2.fromOffset(28, 28)
+	renameButton.Size = UDim2.fromOffset(48, 28)
 	renameButton.BackgroundColor3 = COLOR_INPUT
 	renameButton.BorderSizePixel = 0
-	renameButton.Font = Enum.Font.GothamBold
-	renameButton.TextSize = 15
+	renameButton.Font = Enum.Font.GothamMedium
+	renameButton.TextSize = 13
 	renameButton.TextColor3 = COLOR_TEXT
-	renameButton.Text = "✎"
+	renameButton.Text = "Edit"
 	renameButton.Parent = chatBar
 	corner(renameButton, 6)
 
@@ -874,17 +874,17 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		toggleButton.BackgroundColor3 = if enabled then COLOR_GREEN else COLOR_RED
 	end
 
-	-- Tracks the active thread so the rename flow targets the right chat.
-	local function activeChatTitle(state: ClientState): (number, number, string)
-		local activeIndex, total = 0, #state.chats
+	-- Returns the active thread's title and the total thread count (used for both
+	-- the dropdown header and to seed the rename flow).
+	local function activeChatInfo(state: ClientState): (number, string)
+		local total = #state.chats
 		local activeTitle = ""
-		for index, summary in state.chats do
+		for _, summary in state.chats do
 			if summary.id == state.activeChatId then
-				activeIndex = index
 				activeTitle = summary.title
 			end
 		end
-		return activeIndex, total, activeTitle
+		return total, activeTitle
 	end
 
 	local function render(state: ClientState)
@@ -915,15 +915,16 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		end
 		prevNeedsApiKey = state.needsApiKey
 
-		-- Chat dropdown header: only switchable (and arrowed) with >1 thread.
-		local activeIndex, total, activeTitle = activeChatTitle(state)
+		-- Chat dropdown header: just the chat name, with a dropdown arrow only when
+		-- there is more than one thread to switch between.
+		local total, activeTitle = activeChatInfo(state)
 		local switchable = total > 1
 		chatDropdown.Active = switchable
 		chatDropdown.AutoButtonColor = switchable
 		if total == 0 then
 			chatDropdown.Text = "No chats"
 		elseif switchable then
-			chatDropdown.Text = string.format("Chat %d/%d: %s  ▼", activeIndex, total, activeTitle)
+			chatDropdown.Text = activeTitle .. "  ▼"
 		else
 			chatDropdown.Text = activeTitle
 		end
@@ -1020,7 +1021,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		if chatId == nil then
 			return
 		end
-		local _, _, activeTitle = activeChatTitle(current)
+		local _, activeTitle = activeChatInfo(current)
 		renamingChatId = chatId
 		hideModelMenu()
 		hideChatMenu()

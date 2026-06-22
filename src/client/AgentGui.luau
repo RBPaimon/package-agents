@@ -103,11 +103,11 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	launcher.Parent = screenGui
 	corner(launcher, 8)
 
-	-- Main panel, hidden until opened.
+	-- Main panel, hidden until opened. Centered on screen.
 	local panel = Instance.new("Frame")
 	panel.Name = "Panel"
-	panel.AnchorPoint = Vector2.new(1, 1)
-	panel.Position = UDim2.new(1, -20, 1, -68)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = UDim2.fromScale(0.5, 0.5)
 	panel.Size = UDim2.fromOffset(380, 540)
 	panel.BackgroundColor3 = COLOR_PANEL
 	panel.BorderSizePixel = 0

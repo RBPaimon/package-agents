@@ -6,14 +6,40 @@ through the OpenRouter API using a cost-saving 3-step workflow, executes the cho
 tool on the server, and returns the answer. All AI agents working on this project
 must strictly adhere to the rules defined in this document and the architectural
 guidelines in [SKILLS.md](SKILLS.md). Context-specific rules and skills live in the
-[`.agents/`](.agents/README.md) and [`.skills/`](.skills/README.md) directories — load
-them on demand via their indexes.
+`.agents/` and `.skills/` directories — load them on demand via the index below.
+
+# Agent Instructions
+
+**Strict Rules:**
+- Agents must ask for the user's approval before editing `AGENTS.md` or `SKILLS.md`.
+- Never work directly on the `master` or `main` branch.
+
+The root `AGENTS.md` and `SKILLS.md` files must remain universally applicable to the entire repository. If you conceptualize a new instruction or skill that is specific to a certain context and not universal, create it within the `.agents/` or `.skills/` directories instead.
+
+**Directory Structure:**
+- `.agents/{type}/{name}.md`
+- `.skills/{type}/{name}.md`
+
+**Indexing Rules:**
+- All references and indexing for files within the `.agents/` and `.skills/` directories MUST be written as bullet points directly within this `AGENTS.md` file.
+- Do not use or create central index files (such as `README.md`) inside the `.agents/` or `.skills/` directories.
+
+**Examples of Direct Indexing:**
+- IF working with credentials: READ `.agents/rules/credential.md`
+- IF working with Git rules: READ `.agents/git/rules.md`
+- IF managing pull requests: READ `.agents/git/workflows.md`
+- IF modifying database structures: READ `.skills/db/structure.md`
+- IF implementing caching: READ `.skills/workflows/caching.md`
+- IF updating data models: READ `.skills/models/structure.md`
+
+## Suggesting New Content
+
+While working, if you discover a useful idea, rule, or skill that could improve `AGENTS.md` or `SKILLS.md`, do not apply the changes immediately. Instead, upon finishing your current task, suggest the new additions to the user and allow them to decide whether to integrate them.
 
 ## Modular Instruction Index
 
-This file stays universally applicable. Context-specific rules have been moved into
-[`.agents/`](.agents/README.md) (and skills into [`.skills/`](.skills/README.md)); load
-only the file(s) your task needs.
+This file stays universally applicable. Context-specific rules live under `.agents/`
+(and skills under `.skills/`); load only the file(s) your task needs.
 
 * **Git — commit conventions:** [`.agents/git/commits.md`](.agents/git/commits.md)
 * **Git — branching & PR workflow:** [`.agents/git/workflows.md`](.agents/git/workflows.md)
@@ -37,28 +63,3 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 * **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. Chat sessions are NOT persisted — `SessionManager` keeps them in RAM only and never touches a DataStore.
 * **Modularity:** Avoid monolithic scripts. Break complex logic into smaller, single-responsibility `ModuleScript` files.
 * **Non-Blocking Critical Paths:** Do not yield (e.g., `task.wait()`) inside transactional logic or tight loops unless explicitly wrapping a Roblox DataStore or HttpService asynchronous call.
-
-# Agent Instructions
-
-**Strict Rule:** Agents must ask for the user's approval before editing `AGENTS.md` or `SKILLS.md`.
-
-The root `AGENTS.md` and `SKILLS.md` files must remain universally applicable to the entire repository. If you conceptualize a new instruction or skill that is specific to a certain context and not universal, create it within the `.agents/` or `.skills/` directories instead.
-
-**Directory Structure:**
-- `.agents/{type}/{name}.md`
-- `.skills/{type}/{name}.md`
-
-Both directories must contain a central index (`.agents/README.md` and `.skills/README.md`) so that agents can load only the specific resources they need.
-
-**Examples:**
-- `.agents/rules/credential.md`
-- `.agents/git/rules.md`
-- `.agents/git/workflows.md`
-- `.skills/db/structure.md`
-- `.skills/workflows/caching.md`
-- `.skills/models/structure.md`
-
-## Suggesting New Content
-
-While working, if you discover a useful idea, rule, or skill that could improve `AGENTS.md` or `SKILLS.md`:
-Do not apply the changes immediately. Instead, upon finishing your current task, suggest the new additions to the user and allow them to decide whether to integrate them.

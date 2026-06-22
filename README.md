@@ -62,8 +62,9 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   tooltip, a chat-thread dropdown with inline rename, and — for the creator — the
   OpenRouter token button/modals), a **left** scrolling chat history with the
   usage readout, and a **right** wide multi-line prompt box + Send for long
-  prompts. The creator's balance shows as **Unlimited** (creators are never
-  charged tokens).
+  prompts. A sent prompt appears in the chat **instantly** (optimistically) while
+  the input plays a **waiting animation** until the AI answers. The creator's
+  balance shows as **Unlimited** (creators are never charged tokens).
 * **`src/shared/`** — The bridge: `ToolRegistry`, `Types`, `Constants`, and the
   RemoteEvent/RemoteFunction names. **No secrets ever live here** (it replicates).
 * **`aftman.toml`** — Pins toolchain versions (Rojo `rojo-rbx/rojo@7.7.0-rc.1`).

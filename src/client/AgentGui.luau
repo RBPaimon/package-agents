@@ -21,6 +21,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 
 local Types = require(AgentsShared:WaitForChild("Types"))
@@ -29,6 +30,7 @@ local AgentController = require(script.Parent:WaitForChild("AgentController"))
 
 type ClientState = Types.ClientState
 type ChatMessage = Types.ChatMessage
+type ChatRole = Types.ChatRole
 type ChatSummary = Types.ChatSummary
 
 -- A request callback: invokes the server and returns its result table. Provided
@@ -561,6 +563,10 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	rightPanel.BackgroundTransparency = 1
 	rightPanel.Parent = lower
 
+	-- Idle placeholder; the "waiting for AI" animation swaps this out while a
+	-- request is in flight and restores it afterwards.
+	local PROMPT_PLACEHOLDER = "Ask the AI anything… long prompts welcome. Enter adds a new line; press Send when ready."
+
 	local promptBox = Instance.new("TextBox")
 	promptBox.Name = "Prompt"
 	promptBox.Position = UDim2.new(0, 0, 0, 0)
@@ -570,7 +576,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	promptBox.Font = Enum.Font.Gotham
 	promptBox.TextSize = 14
 	promptBox.TextColor3 = COLOR_TEXT
-	promptBox.PlaceholderText = "Ask the AI anything… long prompts welcome. Enter adds a new line; press Send when ready."
+	promptBox.PlaceholderText = PROMPT_PLACEHOLDER
 	promptBox.PlaceholderColor3 = COLOR_MUTED
 	promptBox.Text = ""
 	promptBox.ClearTextOnFocus = false
@@ -582,6 +588,14 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	promptBox.Parent = rightPanel
 	corner(promptBox, 8)
 	padding(promptBox, 10)
+
+	-- A gentle background pulse played while waiting for the AI response, paired
+	-- with the animated placeholder below. Loops (-1) and reverses for a breathe.
+	local promptPulse = TweenService:Create(
+		promptBox,
+		TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ BackgroundColor3 = COLOR_INPUT:Lerp(COLOR_ACCENT, 0.28) }
+	)
 
 	local sendButton = Instance.new("TextButton")
 	sendButton.Name = "Send"
@@ -906,6 +920,49 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	-- ── Rendering from read-only state ───────────────────────────────────────
 	local bubbles: { Instance } = {}
 
+	-- The player's just-sent prompt, shown in the chat immediately (optimistic)
+	-- while the server runs the AI workflow. It is cleared once the authoritative
+	-- snapshot that includes it arrives (see render), or on a failed request.
+	local pendingPrompt: string? = nil
+
+	-- Builds one chat bubble and appends it to the history + bubble list. A muted
+	-- "pending" user bubble (the optimistic prompt) renders a touch dimmer so it
+	-- reads as not-yet-confirmed.
+	local function addBubble(role: ChatRole, content: string, index: number, pending: boolean)
+		local isUser = role == "user"
+		local frame = Instance.new("Frame")
+		frame.Name = "Message"
+		frame.LayoutOrder = index
+		frame.Size = UDim2.new(1, -6, 0, 0)
+		frame.AutomaticSize = Enum.AutomaticSize.Y
+		frame.BackgroundColor3 = if isUser then COLOR_USER else COLOR_AI
+		frame.BackgroundTransparency = if pending then 0.35 else 0
+		frame.BorderSizePixel = 0
+		frame.Parent = scroller
+		corner(frame, 8)
+		local framePad = Instance.new("UIPadding")
+		framePad.PaddingTop = UDim.new(0, 6)
+		framePad.PaddingBottom = UDim.new(0, 6)
+		framePad.PaddingLeft = UDim.new(0, 8)
+		framePad.PaddingRight = UDim.new(0, 8)
+		framePad.Parent = frame
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 0, 0)
+		label.AutomaticSize = Enum.AutomaticSize.Y
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Gotham
+		label.TextSize = 14
+		label.TextColor3 = COLOR_TEXT
+		label.TextWrapped = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextYAlignment = Enum.TextYAlignment.Top
+		label.Text = (if isUser then "You: " else "AI: ") .. content
+		label.Parent = frame
+
+		table.insert(bubbles, frame)
+	end
+
 	local function renderMessages(messages: { ChatMessage })
 		for _, bubble in bubbles do
 			bubble:Destroy()
@@ -913,37 +970,13 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		table.clear(bubbles)
 
 		for index, message in messages do
-			local isUser = message.role == "user"
-			local frame = Instance.new("Frame")
-			frame.Name = "Message"
-			frame.LayoutOrder = index
-			frame.Size = UDim2.new(1, -6, 0, 0)
-			frame.AutomaticSize = Enum.AutomaticSize.Y
-			frame.BackgroundColor3 = if isUser then COLOR_USER else COLOR_AI
-			frame.BorderSizePixel = 0
-			frame.Parent = scroller
-			corner(frame, 8)
-			local framePad = Instance.new("UIPadding")
-			framePad.PaddingTop = UDim.new(0, 6)
-			framePad.PaddingBottom = UDim.new(0, 6)
-			framePad.PaddingLeft = UDim.new(0, 8)
-			framePad.PaddingRight = UDim.new(0, 8)
-			framePad.Parent = frame
+			addBubble(message.role, message.content, index, false)
+		end
 
-			local label = Instance.new("TextLabel")
-			label.Size = UDim2.new(1, 0, 0, 0)
-			label.AutomaticSize = Enum.AutomaticSize.Y
-			label.BackgroundTransparency = 1
-			label.Font = Enum.Font.Gotham
-			label.TextSize = 14
-			label.TextColor3 = COLOR_TEXT
-			label.TextWrapped = true
-			label.TextXAlignment = Enum.TextXAlignment.Left
-			label.TextYAlignment = Enum.TextYAlignment.Top
-			label.Text = (if isUser then "You: " else "AI: ") .. message.content
-			label.Parent = frame
-
-			table.insert(bubbles, frame)
+		-- Optimistic prompt: show it right after the authoritative history so the
+		-- player sees their message instantly, before the AI answer comes back.
+		if pendingPrompt ~= nil then
+			addBubble("user", pendingPrompt, #messages + 1, true)
 		end
 
 		-- Keep the newest message in view.
@@ -1018,6 +1051,21 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 			chatDropdown.Text = activeTitle
 		end
 
+		-- Once the authoritative history includes our optimistic prompt (the most
+		-- recent user turn matches it), the snapshot has committed it — drop the
+		-- pending copy so renderMessages doesn't show it twice.
+		if pendingPrompt ~= nil then
+			for index = #state.messages, 1, -1 do
+				local message = state.messages[index]
+				if message.role == "user" then
+					if message.content == pendingPrompt then
+						pendingPrompt = nil
+					end
+					break
+				end
+			end
+		end
+
 		renderMessages(state.messages)
 	end
 
@@ -1026,12 +1074,36 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 
 	-- ── Intent wiring (send commands; never mutate state locally) ────────────
 	local busy = false
+	-- Bumped on every busy transition so a stale animation loop from a prior
+	-- request stops as soon as a new one starts (or the request ends).
+	local thinkingToken = 0
 
+	-- Drives the "waiting for AI" animation inside the prompt box: the background
+	-- gently pulses and the placeholder cycles its trailing dots, so the input
+	-- reads as actively working while the answer is computed.
 	local function setBusy(value: boolean)
 		busy = value
-		sendButton.Text = if value then "..." else "Send"
+		thinkingToken += 1
+		sendButton.Text = if value then "Thinking…" else "Send"
 		sendButton.AutoButtonColor = not value
 		promptBox.TextEditable = not value
+
+		if value then
+			promptPulse:Play()
+			local myToken = thinkingToken
+			task.spawn(function()
+				local dots = 0
+				while busy and thinkingToken == myToken do
+					promptBox.PlaceholderText = "Waiting for AI response" .. string.rep(".", dots)
+					dots = (dots + 1) % 4
+					task.wait(0.35)
+				end
+			end)
+		else
+			promptPulse:Cancel()
+			promptBox.BackgroundColor3 = COLOR_INPUT
+			promptBox.PlaceholderText = PROMPT_PLACEHOLDER
+		end
 	end
 
 	local function submitPrompt()
@@ -1043,14 +1115,23 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 			return
 		end
 		promptBox.Text = ""
+
+		-- Show the player's message in the chat immediately (optimistic) instead of
+		-- waiting for the AI round-trip; the snapshot reconciles it on arrival.
+		pendingPrompt = text
+		renderMessages(AgentController.getState().messages)
+
 		setBusy(true)
 		task.spawn(function()
-			-- The server appends the turn and pushes a snapshot that re-renders
-			-- the history + usage; we only need ok/err handling here.
+			-- The server appends the turn and pushes a snapshot that re-renders the
+			-- history + usage; on success that snapshot clears pendingPrompt (render).
 			local ok, result = pcall(request, { action = "ask", prompt = text })
 			if not ok or type(result) ~= "table" or not result.ok then
 				local reason = if type(result) == "table" then result.reason else "request failed"
 				usageLabel.Text = "Error: " .. tostring(reason)
+				-- The request never committed; drop the optimistic bubble.
+				pendingPrompt = nil
+				renderMessages(AgentController.getState().messages)
 			end
 			setBusy(false)
 		end)

@@ -246,9 +246,13 @@ networking and no mutation logic**.
   (and a new-chat button), and — for an authorized creator — the OpenRouter token
   button plus the passphrase/token modals.
 - **Left — chat result:** the scrolling chat history with the usage readout
-  pinned at its foot.
+  pinned at its foot. A sent prompt is echoed into the history **immediately**
+  (optimistically, rendered slightly dimmed) and is reconciled when the server
+  snapshot arrives — the player never waits on the AI round-trip to see it.
 - **Right — user prompt:** a wide, multi-line prompt box (room for long prompts)
-  and a Send button.
+  and a Send button. While the answer is being computed the input shows a
+  **waiting animation** (a gentle background pulse + an animated "Waiting for AI
+  response…" placeholder) and Send reads "Thinking…".
 
 `request` is a callback the bootstrap supplies that invokes `AgentRequestFunction`.
 The GUI renders from `AgentController` and sends intents through `request` — it

@@ -154,17 +154,24 @@ bootstrap; documented for completeness.
   (one minute); otherwise the history is cleared.
 - **Multiple chat threads** per player (Chat IDs), with round-robin switching.
 
-Key functions: `newChat`, `switchChat(chatId)`, `cycleChat`, `setContinue(enabled)`,
-`appendMessage`, `getContextMessages` (prior turns, only when continue is ON),
-`buildState(userId, tokenBalance) -> ClientState`.
+Key functions: `newChat`, `switchChat(chatId)`, `cycleChat`,
+`renameChat(chatId, title)` (validates ownership + a non-empty, length-capped
+title), `setContinue(enabled)`, `appendMessage`, `getContextMessages` (prior
+turns, only when continue is ON), and
+`buildState(userId, tokenBalance, auth) -> ClientState`, where `auth` carries the
+caller-resolved `{ isCreator, needsPassphrase, needsApiKey }` flags.
 
 ---
 
 ## 6. The 3-step workflow — `AgentService` (server)
 
 ```lua
-local result = AgentService.process(player, prompt) -- AskResult
+local result = AgentService.process(player, prompt, bypassTokens) -- AskResult
 ```
+
+`bypassTokens` is optional; when `true` (authorized creators/admins) the token
+gate and the per-request charge are skipped so they can use the AI without a
+balance. Usage is still measured and returned.
 
 Runs the cost-saving pipeline and returns
 `{ ok, answer?, usage? = { input, output, total }, reason? }`:
@@ -197,9 +204,11 @@ Two remotes are created by the server under `ReplicatedStorage.AgentsShared`:
 | `"newChat"` | — | `{ ok, chatId }` |
 | `"switchChat"` | `chatId: string` | `{ ok, chatId }` — validated to belong to the player |
 | `"cycleChat"` | — | `{ ok, chatId }` — round-robins to the next thread |
+| `"renameChat"` | `chatId: string`, `title: string` | `{ ok, chatId }` — validated ownership + non-empty, length-capped title |
 | `"setContinue"` | `enabled: boolean` | `{ ok }` |
 | `"setModel"` | `model: string` | `{ ok, model }` — validated against `AVAILABLE_MODELS` |
 | `"setPassphrase"` | `passphrase: string` | `{ ok }` — authorized players only, while unprovisioned |
+| `"setApiKey"` | `apiKey: string` | `{ ok }` — authorized players only; encrypts + stores the OpenRouter token |
 | `"getState"` | — | `{ ok }` (also pushes a snapshot) |
 
 The acting `Player` is injected by Roblox and trusted; **every other field is
@@ -234,11 +243,14 @@ networking and no mutation logic**.
 | `onChanged(listener)` | Subscribe `(state)`; called immediately and on every change. Returns unsubscribe. |
 | `applySnapshot(state)` / `applyTokens(balance)` | Fed by the bootstrap from `AgentSyncEvent`; you normally don't call these. |
 
-`AgentGui.mount(request)` builds the panel (prompt input, scrolling history,
-continue toggle, chat switcher, usage readout, token balance). `request` is a
-callback the bootstrap supplies that invokes `AgentRequestFunction`. The GUI
+`AgentGui.mount(request)` builds the panel (prompt input, scrolling history, an
+ON/OFF continue toggle with a hover tooltip, a chat-thread dropdown with inline
+rename, a model dropdown, usage readout, token balance, and — for an authorized
+creator — the OpenRouter token button plus the passphrase/token modals). `request`
+is a callback the bootstrap supplies that invokes `AgentRequestFunction`. The GUI
 renders from `AgentController` and sends intents through `request` — it never holds
-authoritative state.
+authoritative state. The chat switch dropdown is only interactive when the player
+has more than one thread.
 
 ---
 
@@ -254,8 +266,10 @@ is disabled and an authorized player (place owner `game.CreatorId`, or an
 the client sends `setPassphrase`; the server re-checks authorization, stores it via
 `PassphraseStore`, and re-runs `ApiKeyStore.init()`.
 
-**Step 2 — store the encrypted key** from a trusted server-side admin script (after
-the passphrase exists):
+**Step 2 — store the encrypted key.** Easiest: once the passphrase exists, the
+client sends `setApiKey` (the GUI auto-opens that modal for the creator when no key
+is stored), and the server calls `ApiKeyStore.provision` to encrypt + store + cache
+it. Or provision out-of-band from a trusted server-side admin script:
 
 ```lua
 local ApiKeyStore = require(ServerScriptService.Server.ApiKeyStore)
@@ -271,6 +285,7 @@ game:GetService("DataStoreService")
 | `PassphraseStore.isProvisioned()` | `true` once a passphrase is cached. |
 | `PassphraseStore.set(passphrase)` | Provisions it (refuses to overwrite an existing one). Authorization is enforced by the dispatcher first. |
 | `ApiKeyStore.init()` | Reads + decrypts the key using `PassphraseStore.get()`. Returns `true` once cached. |
+| `ApiKeyStore.provision(plaintext)` | Encrypts, stores the ciphertext, and caches the plaintext — the in-GUI `setApiKey` path. Needs the passphrase; authorization is enforced by the dispatcher first. |
 | `ApiKeyStore.get()` / `isReady()` | Cached **plaintext** key (server-only) / readiness. |
 | `ApiKeyStore.encryptForStorage(plaintext)` | Produces the Base64 ciphertext to store (needs the passphrase). |
 | `Crypto.encrypt` / `Crypto.decrypt` | Dependency-free symmetric cipher (nonce + integrity tag); `decrypt` returns `nil` on wrong passphrase/tamper. |
@@ -295,7 +310,9 @@ export type ClientState = {
     continueSession: boolean,
     tokenBalance: number,
     model: string,            -- the player's selected model
-    needsPassphrase: boolean, -- true for an authorized player while unprovisioned
+    isCreator: boolean,       -- may provision secrets (place owner / admin)
+    needsPassphrase: boolean, -- authorized player while the passphrase is unprovisioned
+    needsApiKey: boolean,     -- authorized player while the key is still missing
     chats: { ChatSummary },
     messages: { ChatMessage }, -- active chat only
     lastUsage: UsageStats,
@@ -374,7 +391,9 @@ With this in place, require paths resolve as:
 | Charge / check tokens | `TokenService.deduct` / `canAfford` / `getBalance` | Server |
 | Run a prompt | `AgentService.process(player, prompt)` | Server |
 | Provision the passphrase | `setPassphrase` intent (authorized player, in-game) | Client → Server |
-| Provision the key | `ApiKeyStore.encryptForStorage(...)` + `SetAsync` | Server (admin) |
+| Provision / rotate the key | `setApiKey` intent (authorized player, in-game) | Client → Server |
+| Provision the key out-of-band | `ApiKeyStore.encryptForStorage(...)` + `SetAsync` | Server (admin) |
+| Rename a chat thread | `renameChat` intent | Client → Server |
 | Select a model | `setModel` intent (from `AVAILABLE_MODELS`) | Client |
 | Read state for UI | `AgentController.getState()` / `onChanged(fn)` | Client |
 | Send a user intent | `AgentRequestFunction:InvokeServer{ action = ... }` | Client |

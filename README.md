@@ -24,6 +24,11 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   decrypted server-side (`Crypto`/`ApiKeyStore`), and cached in memory only. The
   decryption **passphrase is also never hardcoded** — an authorized player (place
   owner / allowlist) provisions it once through an in-game modal (`PassphraseStore`).
+* **In-GUI Token Provisioning:** The Universe creator (or an allowlisted admin) can
+  set or rotate the OpenRouter token from the GUI: a creator-only button opens a
+  token modal, and after the passphrase is set the modal **pops up automatically**
+  if no key is stored yet. The token is encrypted before it is written and is
+  re-authorized server-side. Creators can also use the AI **without spending tokens**.
 * **Selectable Models:** Players choose the OpenRouter model from a GUI dropdown
   backed by a **server-side allowlist** (default `deepseek/deepseek-v4-flash`, plus
   `deepseek/deepseek-v4-pro`). The server validates every selection so a client can
@@ -33,7 +38,8 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   exported `TokenService.addToken(playerId, amount)`; usage is deducted per request.
 * **Cross-Server Sessions:** A `SessionManager` keeps chat memory in server RAM and
   carries it across teleports/rejoins via a DataStore snapshot — restored only if
-  it is younger than one minute, otherwise cleared. Supports multiple chat threads.
+  it is younger than one minute, otherwise cleared. Supports multiple chat threads
+  the player can switch between (a dropdown) and rename.
 * **Read-Only Client Separation:** Strict boundaries where the client side is
   designed to be purely read-only, existing solely to observe state changes and
   update the GUI.
@@ -51,8 +57,9 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
   `OpenRouterClient` (HTTP), `AgentService` (the 3-step workflow), `Networking`
   (server-authoritative remotes), and the bootstrap.
 * **`src/client/`** — The read-only chat GUI: `AgentController` (mirrors server
-  state) and `AgentGui` (prompt input, scrolling history, continue toggle, chat
-  switcher, usage readout).
+  state) and `AgentGui` (prompt input, scrolling history, ON/OFF continue toggle
+  with a hover tooltip, a chat-thread dropdown with inline rename, usage readout,
+  and — for the creator — the OpenRouter token button/modals).
 * **`src/shared/`** — The bridge: `ToolRegistry`, `Types`, `Constants`, and the
   RemoteEvent/RemoteFunction names. **No secrets ever live here** (it replicates).
 * **`aftman.toml`** — Pins toolchain versions (Rojo `rojo-rbx/rojo@7.7.0-rc.1`).
@@ -91,8 +98,14 @@ or a `UserId` in `ADMIN_USER_IDS` (see `src/server/init.server.luau`) — is sho
 modal to enter one (min 8 chars). `PassphraseStore` stores it in the DataStore and
 caches it server-side. It is never committed to source.
 
-**2. Store the encrypted key.** Once the passphrase exists, run this once from a
-trusted server-side admin script:
+**2. Store the encrypted key.** Once the passphrase exists, the OpenRouter token
+modal **pops up for the creator** so they can paste the key right there — the easiest
+path. (`ApiKeyStore.provision` encrypts it, writes ciphertext to the DataStore, and
+caches the plaintext server-side so the AI works immediately.) The creator can also
+reopen that modal anytime via the **API Key** button in the GUI to rotate the token.
+
+Alternatively, provision it out-of-band by running this once from a trusted
+server-side admin script:
 
 ```lua
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -103,8 +116,8 @@ local ciphertext = ApiKeyStore.encryptForStorage("sk-or-...")        -- encrypt 
 DataStoreService:GetDataStore("AgentSystem"):SetAsync("OpenRouterAPIKey", ciphertext)
 ```
 
-The key is decrypted server-side with the provisioned passphrase the next time
-`ApiKeyStore.init()` runs.
+Either way the key is decrypted (or cached) server-side with the provisioned
+passphrase; nothing secret is ever committed to source or sent to other players.
 
 ## 🎟️ Granting AI Tokens From Another Package
 

@@ -35,6 +35,25 @@ local ApiKeyStore = {}
 local cachedKey: string? = nil
 local fetched = false
 
+-- Upper bound for an in-GUI key entry (OpenRouter keys are well under this);
+-- guards against a client posting an oversized blob to the DataStore.
+local MAX_API_KEY_LENGTH = 256
+
+-- Bounded-retry wrapper for DataStore writes. (false, nil) once exhausted.
+local function withRetry(label: string, fn: () -> any): (boolean, any)
+	for attempt = 1, Constants.MAX_RETRIES do
+		local ok, result = pcall(fn)
+		if ok then
+			return true, result
+		end
+		warn(string.format("[agents] %s failed (attempt %d/%d): %s", label, attempt, Constants.MAX_RETRIES, tostring(result)))
+		if attempt < Constants.MAX_RETRIES then
+			task.wait(Constants.RETRY_BASE * 2 ^ (attempt - 1))
+		end
+	end
+	return false, nil
+end
+
 -- Loads (or reloads) the key from the global DataStore with bounded retries and
 -- decrypts it with the runtime-provisioned passphrase. Returns true once a
 -- non-empty key is cached. Safe to call again (e.g. right after the passphrase
@@ -99,6 +118,46 @@ function ApiKeyStore.encryptForStorage(plaintextKey: string): string
 	local passphrase = PassphraseStore.get()
 	assert(passphrase ~= nil, "cannot encrypt the key before the passphrase is provisioned")
 	return Crypto.encrypt(plaintextKey, passphrase)
+end
+
+-- Encrypts and stores a new OpenRouter key, then caches the plaintext in memory
+-- so the AI is usable immediately. This is the in-GUI path an authorized player
+-- uses to set or rotate the key; it requires the passphrase to be provisioned
+-- first and only ever writes ciphertext (never plaintext) to the DataStore.
+-- Authorization of the caller is enforced by the request dispatcher BEFORE this
+-- is called — never trust the client.
+function ApiKeyStore.provision(plaintextKey: string): (boolean, string?)
+	if type(plaintextKey) ~= "string" then
+		return false, "API key must be a string"
+	end
+	local trimmed = (plaintextKey:gsub("^%s*(.-)%s*$", "%1"))
+	if #trimmed == 0 then
+		return false, "API key is empty"
+	end
+	if #trimmed > MAX_API_KEY_LENGTH then
+		return false, string.format("API key exceeds %d characters", MAX_API_KEY_LENGTH)
+	end
+	local passphrase = PassphraseStore.get()
+	if passphrase == nil then
+		return false, "set the encryption passphrase first"
+	end
+
+	local ciphertext = Crypto.encrypt(trimmed, passphrase)
+	local store = DataStoreService:GetDataStore(Constants.CONFIG_DATASTORE)
+	local stored = select(1, withRetry("api key provision", function()
+		store:UpdateAsync(Constants.API_KEY_DATASTORE_KEY, function()
+			return ciphertext
+		end)
+		return nil
+	end))
+	if not stored then
+		return false, "could not store the API key, please try again"
+	end
+
+	-- Cache the plaintext we just stored (no need to re-read and decrypt it).
+	cachedKey = trimmed
+	fetched = true
+	return true, nil
 end
 
 -- Returns the cached plaintext key, or nil if none is loaded. Server-only.

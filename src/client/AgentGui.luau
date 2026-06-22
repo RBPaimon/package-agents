@@ -1,14 +1,17 @@
 --!strict
 -- AgentGui builds the player's AI chat panel: a prompt input, a scrolling chat
--- history, a model dropdown, a "continue session" toggle, chat-thread controls,
--- a usage readout and a token balance. It also shows a passphrase-entry modal
--- to authorized players when the encryption passphrase is not yet provisioned.
+-- history, a model dropdown, a "continue session" toggle, chat-thread controls
+-- (a dropdown to switch threads + inline rename), a usage readout and a token
+-- balance. For authorized players (the Universe creator / admins) it also exposes
+-- an OpenRouter API-token button and shows two provisioning modals when needed:
+-- one for the encryption passphrase, one for the API token.
 --
 -- It is presentation only. It RENDERS from AgentController (the read-only mirror
 -- of server state) and SENDS user intents through the `request` callback handed
 -- in by the bootstrap (which invokes the server RemoteFunction). It never holds
 -- authoritative state: the chat history, token balance, usage, the selected
--- model, and whether a passphrase is needed all come from the server.
+-- model, whether the player is a creator and whether a secret is needed all come
+-- from the server.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,6 +23,7 @@ local AgentController = require(script.Parent:WaitForChild("AgentController"))
 
 type ClientState = Types.ClientState
 type ChatMessage = Types.ChatMessage
+type ChatSummary = Types.ChatSummary
 
 -- A request callback: invokes the server and returns its result table. Provided
 -- by init.client so this module stays free of networking details.
@@ -54,6 +58,14 @@ local function padding(parent: Instance, amount: number)
 	p.Parent = parent
 end
 
+-- Adds left/right padding to an input-like control.
+local function sidePadding(parent: Instance, amount: number)
+	local p = Instance.new("UIPadding")
+	p.PaddingLeft = UDim.new(0, amount)
+	p.PaddingRight = UDim.new(0, amount)
+	p.Parent = parent
+end
+
 -- Builds the panel and wires it to the controller + request callback. Returns
 -- the main ScreenGui.
 function AgentGui.mount(request: RequestFn): ScreenGui
@@ -65,8 +77,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- A separate inset-ignoring layer hosts floating elements (the model menu
-	-- and the passphrase modal) so they can be positioned by true screen pixels.
+	-- A separate inset-ignoring layer hosts floating elements (the dropdown menus,
+	-- the hover tooltip and the provisioning modals) so they can be positioned by
+	-- true screen pixels.
 	local overlayGui = Instance.new("ScreenGui")
 	overlayGui.Name = "AgentChatOverlay"
 	overlayGui.ResetOnSpawn = false
@@ -186,10 +199,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	modelDropdown.Text = "Select model  ▼"
 	modelDropdown.Parent = modelRow
 	corner(modelDropdown, 6)
-	local modelPad = Instance.new("UIPadding")
-	modelPad.PaddingLeft = UDim.new(0, 10)
-	modelPad.PaddingRight = UDim.new(0, 10)
-	modelPad.Parent = modelDropdown
+	sidePadding(modelDropdown, 10)
 
 	-- The dropdown menu lives on the overlay layer so it floats above the panel.
 	local modelMenu = Instance.new("Frame")
@@ -230,56 +240,99 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		end)
 	end
 
-	modelDropdown.Activated:Connect(function()
-		if modelMenu.Visible then
-			hideModelMenu()
-			return
-		end
-		-- Position the menu directly under the dropdown using true screen pixels
-		-- (the overlay ignores the GUI inset, so AbsolutePosition lines up).
-		local pos = modelDropdown.AbsolutePosition
-		local size = modelDropdown.AbsoluteSize
-		modelMenu.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2)
-		modelMenu.Size = UDim2.fromOffset(size.X, #Constants.AVAILABLE_MODELS * 28)
-		modelMenu.Visible = true
-	end)
+	-- ── OpenRouter API-token controls (creator/admin only) ───────────────────
+	-- This row is parented into the panel only for an authorized player (see
+	-- render), so non-creators never see it and the layout reserves no space.
+	local apiKeyRow = Instance.new("Frame")
+	apiKeyRow.Name = "ApiKeyRow"
+	apiKeyRow.LayoutOrder = 3
+	apiKeyRow.Size = UDim2.new(1, 0, 0, 28)
+	apiKeyRow.BackgroundTransparency = 1
 
-	-- ── Chat-thread controls ─────────────────────────────────────────────────
+	local apiKeyLabel = Instance.new("TextLabel")
+	apiKeyLabel.Size = UDim2.new(0, 64, 1, 0)
+	apiKeyLabel.BackgroundTransparency = 1
+	apiKeyLabel.Font = Enum.Font.GothamMedium
+	apiKeyLabel.TextSize = 13
+	apiKeyLabel.TextColor3 = COLOR_MUTED
+	apiKeyLabel.TextXAlignment = Enum.TextXAlignment.Left
+	apiKeyLabel.Text = "API Key:"
+	apiKeyLabel.Parent = apiKeyRow
+
+	local apiKeyButton = Instance.new("TextButton")
+	apiKeyButton.Name = "ApiKeyButton"
+	apiKeyButton.Position = UDim2.new(0, 68, 0, 0)
+	apiKeyButton.Size = UDim2.new(1, -68, 1, 0)
+	apiKeyButton.BackgroundColor3 = COLOR_INPUT
+	apiKeyButton.BorderSizePixel = 0
+	apiKeyButton.Font = Enum.Font.GothamMedium
+	apiKeyButton.TextSize = 13
+	apiKeyButton.TextColor3 = COLOR_TEXT
+	apiKeyButton.Text = "Set / Change OpenRouter Token"
+	apiKeyButton.Parent = apiKeyRow
+	corner(apiKeyButton, 6)
+
+	-- ── Chat-thread controls: dropdown switcher + rename + new ───────────────
 	local chatBar = Instance.new("Frame")
 	chatBar.Name = "ChatBar"
-	chatBar.LayoutOrder = 3
+	chatBar.LayoutOrder = 4
 	chatBar.Size = UDim2.new(1, 0, 0, 28)
 	chatBar.BackgroundTransparency = 1
 	chatBar.Parent = panel
 
-	local chatTitle = Instance.new("TextLabel")
-	chatTitle.Size = UDim2.new(1, -150, 1, 0)
-	chatTitle.BackgroundColor3 = COLOR_BG
-	chatTitle.BorderSizePixel = 0
-	chatTitle.Font = Enum.Font.Gotham
-	chatTitle.TextSize = 13
-	chatTitle.TextColor3 = COLOR_MUTED
-	chatTitle.TextXAlignment = Enum.TextXAlignment.Left
-	chatTitle.Text = "Chat"
-	chatTitle.Parent = chatBar
-	corner(chatTitle, 6)
-	local chatTitlePad = Instance.new("UIPadding")
-	chatTitlePad.PaddingLeft = UDim.new(0, 8)
-	chatTitlePad.Parent = chatTitle
+	-- The chat dropdown shows the active thread and (when there is more than one)
+	-- opens a menu to switch. With a single chat there is nothing to switch to, so
+	-- it is non-interactive and shows only the title.
+	local chatDropdown = Instance.new("TextButton")
+	chatDropdown.Name = "ChatDropdown"
+	chatDropdown.Position = UDim2.new(0, 0, 0, 0)
+	chatDropdown.Size = UDim2.new(1, -64, 1, 0)
+	chatDropdown.BackgroundColor3 = COLOR_BG
+	chatDropdown.BorderSizePixel = 0
+	chatDropdown.Font = Enum.Font.Gotham
+	chatDropdown.TextSize = 13
+	chatDropdown.TextColor3 = COLOR_TEXT
+	chatDropdown.TextXAlignment = Enum.TextXAlignment.Left
+	chatDropdown.TextTruncate = Enum.TextTruncate.AtEnd
+	chatDropdown.Text = "Chat"
+	chatDropdown.Parent = chatBar
+	corner(chatDropdown, 6)
+	sidePadding(chatDropdown, 8)
 
-	local switchButton = Instance.new("TextButton")
-	switchButton.Name = "Switch"
-	switchButton.AnchorPoint = Vector2.new(1, 0)
-	switchButton.Position = UDim2.new(1, -38, 0, 0)
-	switchButton.Size = UDim2.fromOffset(104, 28)
-	switchButton.BackgroundColor3 = COLOR_INPUT
-	switchButton.BorderSizePixel = 0
-	switchButton.Font = Enum.Font.GothamMedium
-	switchButton.TextSize = 13
-	switchButton.TextColor3 = COLOR_TEXT
-	switchButton.Text = "Switch Chat"
-	switchButton.Parent = chatBar
-	corner(switchButton, 6)
+	-- Inline rename box, occupying the dropdown's slot while renaming.
+	local renameBox = Instance.new("TextBox")
+	renameBox.Name = "RenameBox"
+	renameBox.Position = UDim2.new(0, 0, 0, 0)
+	renameBox.Size = UDim2.new(1, -64, 1, 0)
+	renameBox.BackgroundColor3 = COLOR_INPUT
+	renameBox.BorderSizePixel = 0
+	renameBox.Font = Enum.Font.Gotham
+	renameBox.TextSize = 13
+	renameBox.TextColor3 = COLOR_TEXT
+	renameBox.PlaceholderText = "Chat name..."
+	renameBox.PlaceholderColor3 = COLOR_MUTED
+	renameBox.Text = ""
+	renameBox.ClearTextOnFocus = false
+	renameBox.TextXAlignment = Enum.TextXAlignment.Left
+	renameBox.TextTruncate = Enum.TextTruncate.AtEnd
+	renameBox.Visible = false
+	renameBox.Parent = chatBar
+	corner(renameBox, 6)
+	sidePadding(renameBox, 8)
+
+	local renameButton = Instance.new("TextButton")
+	renameButton.Name = "Rename"
+	renameButton.AnchorPoint = Vector2.new(1, 0)
+	renameButton.Position = UDim2.new(1, -32, 0, 0)
+	renameButton.Size = UDim2.fromOffset(28, 28)
+	renameButton.BackgroundColor3 = COLOR_INPUT
+	renameButton.BorderSizePixel = 0
+	renameButton.Font = Enum.Font.GothamBold
+	renameButton.TextSize = 15
+	renameButton.TextColor3 = COLOR_TEXT
+	renameButton.Text = "✎"
+	renameButton.Parent = chatBar
+	corner(renameButton, 6)
 
 	local newChatButton = Instance.new("TextButton")
 	newChatButton.Name = "NewChat"
@@ -295,10 +348,60 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	newChatButton.Parent = chatBar
 	corner(newChatButton, 6)
 
+	-- The chat menu floats on the overlay (rebuilt on open from current state).
+	local chatMenu = Instance.new("Frame")
+	chatMenu.Name = "ChatMenu"
+	chatMenu.BackgroundColor3 = COLOR_INPUT
+	chatMenu.BorderSizePixel = 0
+	chatMenu.Visible = false
+	chatMenu.ZIndex = 20
+	chatMenu.Parent = overlayGui
+	corner(chatMenu, 6)
+	local chatMenuLayout = Instance.new("UIListLayout")
+	chatMenuLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	chatMenuLayout.Parent = chatMenu
+
+	local chatOptions: { Instance } = {}
+	local function hideChatMenu()
+		chatMenu.Visible = false
+	end
+
+	-- Rebuilds the switch menu from the current chat list, highlighting the active
+	-- thread. Each option sends a validated switchChat intent.
+	local function rebuildChatMenu(chats: { ChatSummary }, activeChatId: Types.ChatId?)
+		for _, button in chatOptions do
+			button:Destroy()
+		end
+		table.clear(chatOptions)
+		for index, summary in chats do
+			local option = Instance.new("TextButton")
+			option.Name = "Chat_" .. index
+			option.LayoutOrder = index
+			option.Size = UDim2.new(1, 0, 0, 28)
+			option.BackgroundColor3 = if summary.id == activeChatId then COLOR_ACCENT else COLOR_INPUT
+			option.AutoButtonColor = true
+			option.BorderSizePixel = 0
+			option.Font = Enum.Font.Gotham
+			option.TextSize = 13
+			option.TextColor3 = COLOR_TEXT
+			option.TextXAlignment = Enum.TextXAlignment.Left
+			option.TextTruncate = Enum.TextTruncate.AtEnd
+			option.Text = "  " .. summary.title
+			option.ZIndex = 20
+			option.Parent = chatMenu
+			local chatId = summary.id
+			option.Activated:Connect(function()
+				hideChatMenu()
+				task.spawn(request, { action = "switchChat", chatId = chatId })
+			end)
+			table.insert(chatOptions, option)
+		end
+	end
+
 	-- ── Scrolling chat history ───────────────────────────────────────────────
 	local scroller = Instance.new("ScrollingFrame")
 	scroller.Name = "History"
-	scroller.LayoutOrder = 4
+	scroller.LayoutOrder = 5
 	scroller.Size = UDim2.new(1, 0, 1, -180)
 	scroller.BackgroundColor3 = COLOR_BG
 	scroller.BorderSizePixel = 0
@@ -323,7 +426,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	-- ── Usage readout ────────────────────────────────────────────────────────
 	local usageLabel = Instance.new("TextLabel")
 	usageLabel.Name = "Usage"
-	usageLabel.LayoutOrder = 5
+	usageLabel.LayoutOrder = 6
 	usageLabel.Size = UDim2.new(1, 0, 0, 18)
 	usageLabel.BackgroundTransparency = 1
 	usageLabel.Font = Enum.Font.Gotham
@@ -336,7 +439,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	-- ── Input row: prompt + continue toggle + send ───────────────────────────
 	local inputRow = Instance.new("Frame")
 	inputRow.Name = "InputRow"
-	inputRow.LayoutOrder = 6
+	inputRow.LayoutOrder = 7
 	inputRow.Size = UDim2.new(1, 0, 0, 40)
 	inputRow.BackgroundTransparency = 1
 	inputRow.Parent = panel
@@ -357,12 +460,10 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	promptBox.TextTruncate = Enum.TextTruncate.AtEnd
 	promptBox.Parent = inputRow
 	corner(promptBox, 8)
-	local promptPad = Instance.new("UIPadding")
-	promptPad.PaddingLeft = UDim.new(0, 10)
-	promptPad.PaddingRight = UDim.new(0, 10)
-	promptPad.Parent = promptBox
+	sidePadding(promptBox, 10)
 
-	-- Continue Session toggle: ON => "TEXT ON" / green, OFF => "TEXT OFF" / red.
+	-- Continue Session toggle: ON => green, OFF => red. The hover tooltip explains
+	-- that ON makes a prompt continue the same conversation.
 	local toggleButton = Instance.new("TextButton")
 	toggleButton.Name = "ContinueToggle"
 	toggleButton.AnchorPoint = Vector2.new(1, 0)
@@ -371,9 +472,9 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	toggleButton.BackgroundColor3 = COLOR_RED
 	toggleButton.BorderSizePixel = 0
 	toggleButton.Font = Enum.Font.GothamBold
-	toggleButton.TextSize = 13
+	toggleButton.TextSize = 15
 	toggleButton.TextColor3 = COLOR_TEXT
-	toggleButton.Text = "TEXT OFF"
+	toggleButton.Text = "OFF"
 	toggleButton.Parent = inputRow
 	corner(toggleButton, 8)
 
@@ -390,6 +491,28 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	sendButton.Text = "Send"
 	sendButton.Parent = inputRow
 	corner(sendButton, 8)
+
+	-- Hover tooltip for the continue toggle (floats above it on the overlay).
+	local tooltip = Instance.new("TextLabel")
+	tooltip.Name = "ContinueTooltip"
+	tooltip.AnchorPoint = Vector2.new(1, 1)
+	tooltip.AutomaticSize = Enum.AutomaticSize.Y
+	tooltip.Size = UDim2.fromOffset(240, 0)
+	tooltip.BackgroundColor3 = COLOR_BG
+	tooltip.BackgroundTransparency = 0.05
+	tooltip.BorderSizePixel = 0
+	tooltip.Font = Enum.Font.Gotham
+	tooltip.TextSize = 12
+	tooltip.TextColor3 = COLOR_TEXT
+	tooltip.TextWrapped = true
+	tooltip.TextXAlignment = Enum.TextXAlignment.Left
+	tooltip.TextYAlignment = Enum.TextYAlignment.Top
+	tooltip.Text = "When ON, your prompt continues this conversation — the AI remembers earlier messages in this chat. When OFF, each prompt is answered on its own."
+	tooltip.Visible = false
+	tooltip.ZIndex = 40
+	tooltip.Parent = overlayGui
+	corner(tooltip, 6)
+	padding(tooltip, 8)
 
 	-- ── Passphrase modal (overlay; shown only to authorized players) ─────────
 	local backdrop = Instance.new("Frame")
@@ -464,10 +587,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	passphraseBox.ZIndex = 31
 	passphraseBox.Parent = modal
 	corner(passphraseBox, 8)
-	local passphrasePad = Instance.new("UIPadding")
-	passphrasePad.PaddingLeft = UDim.new(0, 10)
-	passphrasePad.PaddingRight = UDim.new(0, 10)
-	passphrasePad.Parent = passphraseBox
+	sidePadding(passphraseBox, 10)
 
 	local modalStatus = Instance.new("TextLabel")
 	modalStatus.LayoutOrder = 4
@@ -498,6 +618,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	local function submitPassphrase()
 		local text = passphraseBox.Text
 		if #text < 8 then
+			modalStatus.TextColor3 = COLOR_RED
 			modalStatus.Text = "Passphrase must be at least 8 characters."
 			return
 		end
@@ -510,7 +631,8 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 			if ok and type(result) == "table" and result.ok then
 				passphraseBox.Text = ""
 				modalStatus.Text = ""
-				-- The server snapshot will clear needsPassphrase and hide the modal.
+				-- The server snapshot clears needsPassphrase (hiding this modal) and,
+				-- when no key is stored yet, sets needsApiKey to pop the token modal.
 			else
 				modalStatus.TextColor3 = COLOR_RED
 				local reason = if type(result) == "table" then result.reason else "request failed"
@@ -523,6 +645,178 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	passphraseBox.FocusLost:Connect(function(enterPressed: boolean)
 		if enterPressed then
 			submitPassphrase()
+		end
+	end)
+
+	-- ── OpenRouter API-token modal (overlay; authorized players) ─────────────
+	-- Opens automatically when the server reports needsApiKey (e.g. right after the
+	-- passphrase is provisioned) and can be reopened anytime via the API-key button.
+	-- Unlike the passphrase modal it is dismissable (a creator may set it later).
+	local apiKeyBackdrop = Instance.new("Frame")
+	apiKeyBackdrop.Name = "ApiKeyBackdrop"
+	apiKeyBackdrop.Size = UDim2.fromScale(1, 1)
+	apiKeyBackdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	apiKeyBackdrop.BackgroundTransparency = 0.45
+	apiKeyBackdrop.BorderSizePixel = 0
+	apiKeyBackdrop.Visible = false
+	apiKeyBackdrop.Active = true
+	apiKeyBackdrop.ZIndex = 32
+	apiKeyBackdrop.Parent = overlayGui
+
+	local apiKeyModal = Instance.new("Frame")
+	apiKeyModal.Name = "ApiKeyModal"
+	apiKeyModal.AnchorPoint = Vector2.new(0.5, 0.5)
+	apiKeyModal.Position = UDim2.fromScale(0.5, 0.5)
+	apiKeyModal.Size = UDim2.fromOffset(400, 260)
+	apiKeyModal.BackgroundColor3 = COLOR_PANEL
+	apiKeyModal.BorderSizePixel = 0
+	apiKeyModal.ZIndex = 33
+	apiKeyModal.Parent = apiKeyBackdrop
+	corner(apiKeyModal, 12)
+	padding(apiKeyModal, 16)
+
+	local apiKeyClose = Instance.new("TextButton")
+	apiKeyClose.Name = "Close"
+	apiKeyClose.AnchorPoint = Vector2.new(1, 0)
+	apiKeyClose.Position = UDim2.new(1, 0, 0, 0)
+	apiKeyClose.Size = UDim2.fromOffset(26, 26)
+	apiKeyClose.BackgroundColor3 = COLOR_INPUT
+	apiKeyClose.BorderSizePixel = 0
+	apiKeyClose.Font = Enum.Font.GothamBold
+	apiKeyClose.TextSize = 14
+	apiKeyClose.TextColor3 = COLOR_TEXT
+	apiKeyClose.Text = "X"
+	apiKeyClose.ZIndex = 34
+	apiKeyClose.Parent = apiKeyModal
+	corner(apiKeyClose, 6)
+
+	local apiKeyModalLayout = Instance.new("UIListLayout")
+	apiKeyModalLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	apiKeyModalLayout.Padding = UDim.new(0, 10)
+	apiKeyModalLayout.Parent = apiKeyModal
+
+	local apiKeyTitle = Instance.new("TextLabel")
+	apiKeyTitle.LayoutOrder = 1
+	apiKeyTitle.Size = UDim2.new(1, -30, 0, 24)
+	apiKeyTitle.BackgroundTransparency = 1
+	apiKeyTitle.Font = Enum.Font.GothamBold
+	apiKeyTitle.TextSize = 17
+	apiKeyTitle.TextColor3 = COLOR_TEXT
+	apiKeyTitle.TextXAlignment = Enum.TextXAlignment.Left
+	apiKeyTitle.Text = "OpenRouter API Token"
+	apiKeyTitle.ZIndex = 33
+	apiKeyTitle.Parent = apiKeyModal
+
+	local apiKeyBody = Instance.new("TextLabel")
+	apiKeyBody.LayoutOrder = 2
+	apiKeyBody.Size = UDim2.new(1, 0, 0, 72)
+	apiKeyBody.BackgroundTransparency = 1
+	apiKeyBody.Font = Enum.Font.Gotham
+	apiKeyBody.TextSize = 13
+	apiKeyBody.TextColor3 = COLOR_MUTED
+	apiKeyBody.TextWrapped = true
+	apiKeyBody.TextXAlignment = Enum.TextXAlignment.Left
+	apiKeyBody.TextYAlignment = Enum.TextYAlignment.Top
+	apiKeyBody.Text = "Paste your OpenRouter API token. It is encrypted with the passphrase and stored server-side only — it never replicates to other players. Saving here sets or replaces the current token."
+	apiKeyBody.ZIndex = 33
+	apiKeyBody.Parent = apiKeyModal
+
+	local apiKeyBox = Instance.new("TextBox")
+	apiKeyBox.Name = "ApiKeyInput"
+	apiKeyBox.LayoutOrder = 3
+	apiKeyBox.Size = UDim2.new(1, 0, 0, 38)
+	apiKeyBox.BackgroundColor3 = COLOR_INPUT
+	apiKeyBox.BorderSizePixel = 0
+	apiKeyBox.Font = Enum.Font.Gotham
+	apiKeyBox.TextSize = 14
+	apiKeyBox.TextColor3 = COLOR_TEXT
+	apiKeyBox.PlaceholderText = "sk-or-..."
+	apiKeyBox.PlaceholderColor3 = COLOR_MUTED
+	apiKeyBox.Text = ""
+	apiKeyBox.ClearTextOnFocus = false
+	apiKeyBox.TextXAlignment = Enum.TextXAlignment.Left
+	apiKeyBox.TextTruncate = Enum.TextTruncate.AtEnd
+	apiKeyBox.ZIndex = 33
+	apiKeyBox.Parent = apiKeyModal
+	corner(apiKeyBox, 8)
+	sidePadding(apiKeyBox, 10)
+
+	local apiKeyStatus = Instance.new("TextLabel")
+	apiKeyStatus.LayoutOrder = 4
+	apiKeyStatus.Size = UDim2.new(1, 0, 0, 16)
+	apiKeyStatus.BackgroundTransparency = 1
+	apiKeyStatus.Font = Enum.Font.Gotham
+	apiKeyStatus.TextSize = 12
+	apiKeyStatus.TextColor3 = COLOR_RED
+	apiKeyStatus.TextXAlignment = Enum.TextXAlignment.Left
+	apiKeyStatus.Text = ""
+	apiKeyStatus.ZIndex = 33
+	apiKeyStatus.Parent = apiKeyModal
+
+	local apiKeySave = Instance.new("TextButton")
+	apiKeySave.Name = "SaveApiKey"
+	apiKeySave.LayoutOrder = 5
+	apiKeySave.Size = UDim2.new(1, 0, 0, 38)
+	apiKeySave.BackgroundColor3 = COLOR_ACCENT
+	apiKeySave.BorderSizePixel = 0
+	apiKeySave.Font = Enum.Font.GothamBold
+	apiKeySave.TextSize = 14
+	apiKeySave.TextColor3 = COLOR_TEXT
+	apiKeySave.Text = "Save Token"
+	apiKeySave.ZIndex = 33
+	apiKeySave.Parent = apiKeyModal
+	corner(apiKeySave, 8)
+
+	-- Modal visibility is local UI state: the server only tells us whether a key is
+	-- *needed*; opening/closing is the user's choice.
+	local apiKeyModalOpen = false
+	local prevNeedsApiKey = false
+
+	local function setApiKeyModal(open: boolean)
+		apiKeyModalOpen = open
+		apiKeyBackdrop.Visible = open
+		if open then
+			apiKeyStatus.Text = ""
+			apiKeyBox:CaptureFocus()
+		end
+	end
+
+	local function submitApiKey()
+		local text = (apiKeyBox.Text:gsub("^%s*(.-)%s*$", "%1"))
+		if #text == 0 then
+			apiKeyStatus.TextColor3 = COLOR_RED
+			apiKeyStatus.Text = "Enter your OpenRouter API token."
+			return
+		end
+		apiKeyStatus.TextColor3 = COLOR_MUTED
+		apiKeyStatus.Text = "Saving..."
+		apiKeySave.AutoButtonColor = false
+		task.spawn(function()
+			local ok, result = pcall(request, { action = "setApiKey", apiKey = text })
+			apiKeySave.AutoButtonColor = true
+			if ok and type(result) == "table" and result.ok then
+				apiKeyBox.Text = ""
+				setApiKeyModal(false)
+			else
+				apiKeyStatus.TextColor3 = COLOR_RED
+				local reason = if type(result) == "table" then result.reason else "request failed"
+				apiKeyStatus.Text = "Failed: " .. tostring(reason)
+			end
+		end)
+	end
+
+	apiKeySave.Activated:Connect(submitApiKey)
+	apiKeyClose.Activated:Connect(function()
+		setApiKeyModal(false)
+	end)
+	apiKeyButton.Activated:Connect(function()
+		hideModelMenu()
+		hideChatMenu()
+		setApiKeyModal(true)
+	end)
+	apiKeyBox.FocusLost:Connect(function(enterPressed: boolean)
+		if enterPressed then
+			submitApiKey()
 		end
 	end)
 
@@ -576,8 +870,21 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	end
 
 	local function applyContinueVisual(enabled: boolean)
-		toggleButton.Text = if enabled then "TEXT ON" else "TEXT OFF"
+		toggleButton.Text = if enabled then "ON" else "OFF"
 		toggleButton.BackgroundColor3 = if enabled then COLOR_GREEN else COLOR_RED
+	end
+
+	-- Tracks the active thread so the rename flow targets the right chat.
+	local function activeChatTitle(state: ClientState): (number, number, string)
+		local activeIndex, total = 0, #state.chats
+		local activeTitle = ""
+		for index, summary in state.chats do
+			if summary.id == state.activeChatId then
+				activeIndex = index
+				activeTitle = summary.title
+			end
+		end
+		return activeIndex, total, activeTitle
 	end
 
 	local function render(state: ClientState)
@@ -594,18 +901,32 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		-- Passphrase modal: visible only when the server says this player needs it.
 		backdrop.Visible = state.needsPassphrase
 
-		-- Chat header: position of the active chat among the player's threads.
-		local activeIndex, total = 0, #state.chats
-		local activeTitle = ""
-		for index, summary in state.chats do
-			if summary.id == state.activeChatId then
-				activeIndex = index
-				activeTitle = summary.title
-			end
+		-- API-token affordances are creator-only. Parent the row once (so the layout
+		-- reserves space for it only then) and size the history accordingly.
+		if state.isCreator and apiKeyRow.Parent == nil then
+			apiKeyRow.Parent = panel
 		end
-		chatTitle.Text = if total > 0
-			then string.format("Chat %d/%d: %s", activeIndex, total, activeTitle)
-			else "No chats"
+		scroller.Size = UDim2.new(1, 0, 1, if state.isCreator then -216 else -180)
+		apiKeyButton.Text = if state.needsApiKey then "Set OpenRouter Token" else "Change OpenRouter Token"
+
+		-- Auto-open the API-token modal the first time a key becomes needed.
+		if state.needsApiKey and not prevNeedsApiKey then
+			setApiKeyModal(true)
+		end
+		prevNeedsApiKey = state.needsApiKey
+
+		-- Chat dropdown header: only switchable (and arrowed) with >1 thread.
+		local activeIndex, total, activeTitle = activeChatTitle(state)
+		local switchable = total > 1
+		chatDropdown.Active = switchable
+		chatDropdown.AutoButtonColor = switchable
+		if total == 0 then
+			chatDropdown.Text = "No chats"
+		elseif switchable then
+			chatDropdown.Text = string.format("Chat %d/%d: %s  ▼", activeIndex, total, activeTitle)
+		else
+			chatDropdown.Text = activeTitle
+		end
 
 		renderMessages(state.messages)
 	end
@@ -659,12 +980,72 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		applyContinueVisual(desired)
 		task.spawn(request, { action = "setContinue", enabled = desired })
 	end)
+	toggleButton.MouseEnter:Connect(function()
+		local pos = toggleButton.AbsolutePosition
+		local size = toggleButton.AbsoluteSize
+		-- Anchor the tooltip's bottom-right just above the toggle so it grows upward.
+		tooltip.Position = UDim2.fromOffset(pos.X + size.X, pos.Y - 8)
+		tooltip.Visible = true
+	end)
+	toggleButton.MouseLeave:Connect(function()
+		tooltip.Visible = false
+	end)
 
-	switchButton.Activated:Connect(function()
-		task.spawn(request, { action = "cycleChat" })
+	-- Chat dropdown opens the switch menu (only meaningful with >1 thread).
+	chatDropdown.Activated:Connect(function()
+		if chatMenu.Visible then
+			hideChatMenu()
+			return
+		end
+		local current = AgentController.getState()
+		if #current.chats <= 1 then
+			return
+		end
+		hideModelMenu()
+		rebuildChatMenu(current.chats, current.activeChatId)
+		local pos = chatDropdown.AbsolutePosition
+		local size = chatDropdown.AbsoluteSize
+		chatMenu.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2)
+		chatMenu.Size = UDim2.fromOffset(size.X, #current.chats * 28)
+		chatMenu.Visible = true
+	end)
+
+	-- Inline rename of the active thread. We pin the chat id at edit-start so a
+	-- mid-edit snapshot can't retarget the rename.
+	local renamingChatId: Types.ChatId? = nil
+
+	renameButton.Activated:Connect(function()
+		local current = AgentController.getState()
+		local chatId = current.activeChatId
+		if chatId == nil then
+			return
+		end
+		local _, _, activeTitle = activeChatTitle(current)
+		renamingChatId = chatId
+		hideModelMenu()
+		hideChatMenu()
+		chatDropdown.Visible = false
+		renameBox.Visible = true
+		renameBox.Text = activeTitle
+		renameBox:CaptureFocus()
+	end)
+	renameBox.FocusLost:Connect(function()
+		local chatId = renamingChatId
+		renamingChatId = nil
+		renameBox.Visible = false
+		chatDropdown.Visible = true
+		if chatId == nil then
+			return
+		end
+		local title = (renameBox.Text:gsub("^%s*(.-)%s*$", "%1"))
+		if #title == 0 then
+			return -- empty: treat as cancel, keep the old title
+		end
+		task.spawn(request, { action = "renameChat", chatId = chatId, title = title })
 	end)
 
 	newChatButton.Activated:Connect(function()
+		hideChatMenu()
 		task.spawn(request, { action = "newChat" })
 	end)
 
@@ -672,11 +1053,28 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		panel.Visible = not panel.Visible
 		if not panel.Visible then
 			hideModelMenu()
+			hideChatMenu()
 		end
 	end)
 	closeButton.Activated:Connect(function()
 		panel.Visible = false
 		hideModelMenu()
+		hideChatMenu()
+	end)
+
+	modelDropdown.Activated:Connect(function()
+		if modelMenu.Visible then
+			hideModelMenu()
+			return
+		end
+		-- Position the menu directly under the dropdown using true screen pixels
+		-- (the overlay ignores the GUI inset, so AbsolutePosition lines up).
+		hideChatMenu()
+		local pos = modelDropdown.AbsolutePosition
+		local size = modelDropdown.AbsoluteSize
+		modelMenu.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2)
+		modelMenu.Size = UDim2.fromOffset(size.X, #Constants.AVAILABLE_MODELS * 28)
+		modelMenu.Visible = true
 	end)
 
 	screenGui.Parent = playerGui

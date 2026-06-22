@@ -72,6 +72,7 @@ local Constants = {
 	MAX_CHATS_PER_PLAYER = 8, -- cap on concurrent chat threads
 	MAX_MESSAGES_PER_CHAT = 50, -- ring-buffer cap on stored history
 	MAX_CONTEXT_MESSAGES = 10, -- prior turns sent when "continue session" is ON
+	MAX_CHAT_TITLE_LENGTH = 40, -- cap on a player-supplied chat rename
 
 	-- Numeric guard rails for token amounts (doubles lose integer precision
 	-- beyond 2^53; stay well under).

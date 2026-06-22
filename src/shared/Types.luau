@@ -86,15 +86,23 @@ export type ChatSummary = {
 
 -- The complete read-only view handed to the client. The client renders this
 -- and nothing else; it never computes balances, usage, or answers itself.
--- `model` is the player's selected OpenRouter model (validated server-side);
--- `needsPassphrase` is true only for an authorized player while the encryption
--- passphrase is unprovisioned, which drives the passphrase-entry overlay.
+-- `model` is the player's selected OpenRouter model (validated server-side).
+-- The three trailing flags are owned by the server's auth/secret layer:
+--   * `isCreator`       — this player may provision secrets (place owner / admin);
+--                          drives the in-GUI OpenRouter API-token button.
+--   * `needsPassphrase` — an authorized player while the encryption passphrase is
+--                          unprovisioned; drives the passphrase-entry overlay.
+--   * `needsApiKey`     — an authorized player while the passphrase is set but the
+--                          OpenRouter key is still missing; auto-opens the API-token
+--                          modal (e.g. right after the passphrase is provisioned).
 export type ClientState = {
 	activeChatId: ChatId?,
 	continueSession: boolean,
 	tokenBalance: number,
 	model: string,
+	isCreator: boolean,
 	needsPassphrase: boolean,
+	needsApiKey: boolean,
 	chats: { ChatSummary },
 	messages: { ChatMessage }, -- messages of the active chat only
 	lastUsage: UsageStats,

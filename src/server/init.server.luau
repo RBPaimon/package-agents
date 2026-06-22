@@ -41,10 +41,20 @@ local function isAuthorizedToProvision(player: Player): boolean
 	return table.find(ADMIN_USER_IDS, player.UserId) ~= nil
 end
 
--- True only for an authorized player while the passphrase is still missing; it
--- drives the passphrase-entry overlay in that player's snapshot.
-local function playerNeedsPassphrase(player: Player): boolean
-	return not PassphraseStore.isProvisioned() and isAuthorizedToProvision(player)
+-- Resolves the auth/secret flags for a player's snapshot. Only an authorized
+-- player (place owner / admin) is ever asked to provision secrets:
+--   * needsPassphrase — the passphrase is still missing (drives that modal).
+--   * needsApiKey     — the passphrase is set but the OpenRouter key is still
+--                       missing after a load attempt (drives the API-token modal,
+--                       e.g. right after the passphrase has been provisioned).
+local function authFlagsFor(player: Player)
+	local creator = isAuthorizedToProvision(player)
+	local provisioned = PassphraseStore.isProvisioned()
+	return {
+		isCreator = creator,
+		needsPassphrase = creator and not provisioned,
+		needsApiKey = creator and provisioned and ApiKeyStore.hasFetched() and not ApiKeyStore.isReady(),
+	}
 end
 
 -- Configure persistence and seed the built-in example tools. Other packages may
@@ -54,13 +64,13 @@ SessionManager.setup()
 ExampleTools.register()
 
 -- Builds and pushes the player's current read-only snapshot (chats, active
--- messages, usage, balance, model, passphrase prompt). The single way client
--- state is refreshed.
+-- messages, usage, balance, model, and the secret-provisioning prompts). The
+-- single way client state is refreshed.
 local function pushState(player: Player)
 	local state = SessionManager.buildState(
 		player.UserId,
 		TokenService.getBalance(player.UserId),
-		playerNeedsPassphrase(player)
+		authFlagsFor(player)
 	)
 	if state then
 		Networking.pushSnapshot(player, state)
@@ -78,9 +88,9 @@ Networking.onRequest(function(player: Player, payload: { [string]: any }): any
 
 	if action == "ask" then
 		-- AgentService validates the prompt, runs the workflow with the player's
-		-- selected model, appends to memory and charges tokens. We then push the
-		-- refreshed snapshot and return (answer, input, output, total).
-		local result = AgentService.process(player, payload.prompt)
+		-- selected model, appends to memory and charges tokens (creators/admins
+		-- are exempt). We then push the refreshed snapshot and return the result.
+		local result = AgentService.process(player, payload.prompt, isAuthorizedToProvision(player))
 		pushState(player)
 		return result
 	elseif action == "newChat" then
@@ -104,6 +114,14 @@ Networking.onRequest(function(player: Player, payload: { [string]: any }): any
 		end
 		pushState(player)
 		return { ok = true, chatId = chatId }
+	elseif action == "renameChat" then
+		-- Rename a chat thread. SessionManager validates ownership and the title.
+		local ok, reason = SessionManager.renameChat(userId, payload.chatId, payload.title)
+		if not ok then
+			return { ok = false, reason = reason }
+		end
+		pushState(player)
+		return { ok = true, chatId = payload.chatId }
 	elseif action == "setContinue" then
 		-- Coerce to a strict boolean — never store a client-supplied truthy value.
 		SessionManager.setContinue(userId, payload.enabled == true)
@@ -129,12 +147,27 @@ Networking.onRequest(function(player: Player, payload: { [string]: any }): any
 			pushState(player)
 			return { ok = false, reason = reason }
 		end
-		-- Passphrase is set: try to load + decrypt the key now, then refresh.
+		-- Passphrase is set: try to load + decrypt the key now, then refresh. If no
+		-- key is stored yet, the refreshed snapshot sets needsApiKey, which pops the
+		-- API-token modal so the creator can provide the key in the same flow.
 		task.spawn(function()
 			ApiKeyStore.init()
 			pushState(player)
 		end)
 		pushState(player)
+		return { ok = true }
+	elseif action == "setApiKey" then
+		-- Provision/rotate the OpenRouter key from the GUI. Authorization is
+		-- re-checked here (never trust the client); ApiKeyStore encrypts it with
+		-- the provisioned passphrase and only ever stores ciphertext.
+		if not isAuthorizedToProvision(player) then
+			return { ok = false, reason = "not authorized" }
+		end
+		local ok, reason = ApiKeyStore.provision(payload.apiKey)
+		pushState(player)
+		if not ok then
+			return { ok = false, reason = reason }
+		end
 		return { ok = true }
 	elseif action == "getState" then
 		pushState(player)

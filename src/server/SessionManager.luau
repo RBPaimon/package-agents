@@ -40,6 +40,16 @@ type PlayerState = {
 	lastUsage: UsageStats,
 }
 
+-- Auth/secret-provisioning flags supplied by the caller. The bootstrap owns the
+-- Roblox creator/admin checks and the secret stores; passing the resolved flags
+-- in keeps this module decoupled from authorization. They map straight onto the
+-- matching ClientState fields.
+type AuthFlags = {
+	isCreator: boolean,
+	needsPassphrase: boolean,
+	needsApiKey: boolean,
+}
+
 local SessionManager = {}
 
 local states: { [number]: PlayerState } = {}
@@ -267,6 +277,36 @@ function SessionManager.cycleChat(userId: number): (ChatId?, string?)
 	return nextId, nil
 end
 
+-- Renames a chat thread to a player-supplied title. Validates ownership and the
+-- title (string, non-empty after trimming, length-capped). The client can never
+-- rename a thread it does not own.
+function SessionManager.renameChat(userId: number, chatId: ChatId, title: string): (boolean, string?)
+	local state = states[userId]
+	if state == nil then
+		return false, "no active session"
+	end
+	if type(chatId) ~= "string" then
+		return false, "unknown chat"
+	end
+	local chat = state.chats[chatId]
+	if chat == nil then
+		return false, "unknown chat"
+	end
+	if type(title) ~= "string" then
+		return false, "title must be a string"
+	end
+	local trimmed = (title:gsub("^%s*(.-)%s*$", "%1"))
+	if #trimmed == 0 then
+		return false, "title is empty"
+	end
+	if #trimmed > Constants.MAX_CHAT_TITLE_LENGTH then
+		trimmed = string.sub(trimmed, 1, Constants.MAX_CHAT_TITLE_LENGTH)
+	end
+	chat.title = trimmed
+	chat.updatedAt = os.time()
+	return true, nil
+end
+
 -- Sets the "continue session" flag (whether prior turns are sent as context).
 function SessionManager.setContinue(userId: number, enabled: boolean)
 	local state = states[userId]
@@ -360,10 +400,10 @@ function SessionManager.setLastUsage(userId: number, usage: UsageStats)
 	end
 end
 
--- Builds the full read-only ClientState for the player. `tokenBalance` and
--- `needsPassphrase` are supplied by the caller (owned by TokenService and the
--- passphrase/auth layer) so this module stays decoupled from them.
-function SessionManager.buildState(userId: number, tokenBalance: number, needsPassphrase: boolean): ClientState?
+-- Builds the full read-only ClientState for the player. `tokenBalance` (owned by
+-- TokenService) and the `auth` flags (owned by the passphrase/auth layer) are
+-- supplied by the caller so this module stays decoupled from them.
+function SessionManager.buildState(userId: number, tokenBalance: number, auth: AuthFlags): ClientState?
 	local state = states[userId]
 	if state == nil then
 		return nil
@@ -388,7 +428,9 @@ function SessionManager.buildState(userId: number, tokenBalance: number, needsPa
 		continueSession = state.continueSession,
 		tokenBalance = tokenBalance,
 		model = state.model,
-		needsPassphrase = needsPassphrase,
+		isCreator = auth.isCreator,
+		needsPassphrase = auth.needsPassphrase,
+		needsApiKey = auth.needsApiKey,
 		chats = chats,
 		messages = activeMessages,
 		lastUsage = state.lastUsage,

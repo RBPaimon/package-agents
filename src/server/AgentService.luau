@@ -136,7 +136,10 @@ end
 
 -- Runs the full workflow for one prompt. Returns the final answer plus the
 -- aggregated (input, output, total) usage, or ok=false with a reason.
-function AgentService.process(player: Player, prompt: string): AskResult
+-- When `bypassTokens` is true (authorized creators/admins) the token gate and
+-- the per-request charge are both skipped, so they can use the AI without a
+-- balance. Usage is still measured and reported either way.
+function AgentService.process(player: Player, prompt: string, bypassTokens: boolean?): AskResult
 	-- Never trust the inbound prompt: validate type, emptiness and length.
 	local promptOk, promptReason = Validation.checkPrompt(prompt)
 	if not promptOk then
@@ -152,9 +155,10 @@ function AgentService.process(player: Player, prompt: string): AskResult
 		return fail("the AI is not configured yet, please try again later")
 	end
 
-	-- Token gate: the player must hold at least the minimum to start. The exact
-	-- cost is charged after the answer, once real usage is known.
-	if TokenService.getBalance(userId) < Constants.MIN_TOKENS_TO_ASK then
+	-- Token gate: the player must hold at least the minimum to start (the exact
+	-- cost is charged after the answer, once real usage is known). Creators/admins
+	-- bypass the gate entirely so they can always exercise the AI.
+	if not bypassTokens and TokenService.getBalance(userId) < Constants.MIN_TOKENS_TO_ASK then
 		return fail("not enough AI tokens")
 	end
 
@@ -313,9 +317,12 @@ function AgentService.process(player: Player, prompt: string): AskResult
 
 	-- Charge the player for what the request actually cost (clamped so a small
 	-- balance floors at zero rather than failing the already-delivered answer).
-	local charge = math.min(usage.total, TokenService.getBalance(userId))
-	if charge > 0 then
-		TokenService.deduct(userId, charge)
+	-- Creators/admins are exempt and never charged.
+	if not bypassTokens then
+		local charge = math.min(usage.total, TokenService.getBalance(userId))
+		if charge > 0 then
+			TokenService.deduct(userId, charge)
+		end
 	end
 
 	return { ok = true, answer = answer, usage = usage }

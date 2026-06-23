@@ -63,3 +63,37 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 * **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. Chat sessions are NOT persisted — `SessionManager` keeps them in RAM only and never touches a DataStore.
 * **Modularity:** Avoid monolithic scripts. Break complex logic into smaller, single-responsibility `ModuleScript` files.
 * **Non-Blocking Critical Paths:** Do not yield (e.g., `task.wait()`) inside transactional logic or tight loops unless explicitly wrapping a Roblox DataStore or HttpService asynchronous call.
+
+## Plugin Documentation Website (`rbpaimon.github.io`)
+
+The public documentation site for this plugin lives in the companion
+`rbpaimon.github.io` repository under `docs/` (served by GitHub Pages). The site
+is a **conceptual** explanation of how the Agents plugin works — it publishes no
+plugin source code; it describes behaviour and data flow only.
+
+**How the plugin works (conceptual — what the site explains):**
+
+* The plugin is a **server-authoritative, tool-using AI agent system** for
+  Roblox. Other packages register *categories* and *tools* into a shared
+  `ToolRegistry`; the library decides which tool answers a player's question,
+  runs it on the server, and returns a human-readable answer.
+* A player asks a question from a **read-only chat GUI**. The client only sends
+  the intent — it never computes answers, spends tokens, or sees the API key.
+* The server runs a cost-saving **3-step workflow**: Category Selection → Tool
+  Selection → Execution & Final Answer, aggregating token usage across the three
+  OpenRouter calls and charging the player from the result.
+* The **OpenRouter key is encrypted at rest** and decrypted server-side only;
+  the decryption passphrase is provisioned at runtime and never committed.
+* A **token economy** (`TokenService`) meters usage; other packages grant
+  tokens. **Chat sessions** live in server RAM only and are never persisted.
+
+**Design theme (REQUIRED):** the site MUST use a **white, silver, and
+transparent** palette — clean white surfaces, silver/grey accents and borders,
+and translucent (frosted/glassy) layers. No other accent colours.
+
+**Design governance (STRICT):** Do NOT scatter design decisions across files or
+commits. Whenever you create or edit the site's design, write every
+design-related instruction (palette, spacing, typography, component rules) into
+the **root `DESIGN.md`** of the `rbpaimon.github.io` repository, and build the
+site to match it. `DESIGN.md` is the single source of truth for design — treat
+it as canon so the design never drifts.

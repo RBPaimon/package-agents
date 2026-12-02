@@ -13,6 +13,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Types = require(AgentsShared:WaitForChild("Types"))
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 
 type ChatId = Types.ChatId
 type ChatSession = Types.ChatSession
@@ -188,7 +189,7 @@ function SessionManager.renameChat(userId: number, chatId: ChatId, title: string
 	if type(title) ~= "string" then
 		return false, "title must be a string"
 	end
-	local trimmed = (title:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(title)
 	if #trimmed == 0 then
 		return false, "title is empty"
 	end
@@ -255,7 +256,7 @@ function SessionManager.appendMessage(userId: number, chatId: ChatId, role: Chat
 
 	-- Title the thread after its first real user prompt.
 	if role == "user" and chat.title == "New Chat" then
-		local trimmed = (content:gsub("^%s*(.-)%s*$", "%1"))
+		local trimmed = Text.trim(content)
 		if #trimmed > 0 then
 			chat.title = if #trimmed > 24 then string.sub(trimmed, 1, 24) .. "…" else trimmed
 		end

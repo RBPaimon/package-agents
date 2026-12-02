@@ -25,6 +25,7 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 local Crypto = require(script.Parent:WaitForChild("Crypto"))
 local PassphraseStore = require(script.Parent:WaitForChild("PassphraseStore"))
 local Retry = require(script.Parent:WaitForChild("Retry"))
@@ -116,7 +117,7 @@ function ApiKeyStore.provision(plaintextKey: string): (boolean, string?)
 	if type(plaintextKey) ~= "string" then
 		return false, "API key must be a string"
 	end
-	local trimmed = (plaintextKey:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(plaintextKey)
 	if #trimmed == 0 then
 		return false, "API key is empty"
 	end

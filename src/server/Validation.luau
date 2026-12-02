@@ -12,6 +12,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 
 local Validation = {}
 
@@ -47,7 +48,7 @@ function Validation.checkPrompt(prompt: any): (boolean, string?)
 		return false, "prompt must be a string"
 	end
 	-- Trim surrounding whitespace before measuring emptiness.
-	local trimmed = (prompt:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(prompt)
 	if #trimmed == 0 then
 		return false, "prompt is empty"
 	end

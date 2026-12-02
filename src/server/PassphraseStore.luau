@@ -15,6 +15,7 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 local Retry = require(script.Parent:WaitForChild("Retry"))
 
 local PassphraseStore = {}
@@ -69,7 +70,7 @@ function PassphraseStore.set(passphrase: string): (boolean, string?)
 	if type(passphrase) ~= "string" then
 		return false, "passphrase must be a string"
 	end
-	local trimmed = (passphrase:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(passphrase)
 	if #trimmed < MIN_PASSPHRASE_LENGTH then
 		return false, string.format("passphrase must be at least %d characters", MIN_PASSPHRASE_LENGTH)
 	end

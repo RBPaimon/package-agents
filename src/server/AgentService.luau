@@ -16,8 +16,6 @@
 -- and the player's AI-token balance is charged once a final answer is produced.
 -- This module is server-only and authoritative; the client never runs any of it.
 
-local HttpService = game:GetService("HttpService")
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Types = require(AgentsShared:WaitForChild("Types"))
@@ -31,25 +29,15 @@ local SessionManager = require(script.Parent:WaitForChild("SessionManager"))
 local OpenRouterClient = require(script.Parent:WaitForChild("OpenRouterClient"))
 local Usage = require(script.Parent:WaitForChild("Usage"))
 local ModelReply = require(script.Parent:WaitForChild("ModelReply"))
+local WorkflowPrompts = require(script.Parent:WaitForChild("WorkflowPrompts"))
 
 type AskResult = Types.AskResult
 type UsageStats = Types.UsageStats
-type ChatTurn = OpenRouterClient.ChatTurn
 
 local AgentService = {}
 
 local function fail(reason: string): AskResult
 	return { ok = false, reason = reason }
-end
-
--- Renders "- id: description" lines for a set of registry entries (categories
--- or tools — both expose `id` and `description`).
-local function describe(entries: { any }): string
-	local lines: { string } = {}
-	for _, entry in entries do
-		table.insert(lines, string.format("- %s: %s", entry.id, entry.description))
-	end
-	return table.concat(lines, "\n")
 end
 
 -- Lists the ids of a set of registry entries (categories or tools), in order.
@@ -59,32 +47,6 @@ local function idsOf(entries: { any }): { string }
 		table.insert(ids, entry.id)
 	end
 	return ids
-end
-
--- Serialises a tool result to a compact, length-capped string for the model.
-local function serializeResult(result: any): string
-	if type(result) == "string" then
-		return result
-	end
-	local ok, encoded = pcall(function()
-		return HttpService:JSONEncode(result)
-	end)
-	local text = if ok then encoded else tostring(result)
-	if #text > 2000 then
-		text = string.sub(text, 1, 2000) .. "…(truncated)"
-	end
-	return text
-end
-
--- Maps the chat's prior turns (when "continue session" is ON) into AI context.
-local function contextTurns(userId: number, chatId: Types.ChatId): { ChatTurn }
-	local turns: { ChatTurn } = {}
-	for _, message in SessionManager.getContextMessages(userId, chatId) do
-		if message.role == "user" or message.role == "assistant" then
-			table.insert(turns, { role = message.role, content = message.content })
-		end
-	end
-	return turns
 end
 
 -- Runs the full workflow for one prompt. Returns the final answer plus the
@@ -130,21 +92,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	local usage: UsageStats = Usage.zero()
 
 	-- ── Step 1: Category Selection ───────────────────────────────────────────
-	local step1Ok, step1 = OpenRouterClient.chat({
-		{
-			role = "system",
-			content = "You route a user's request to the single most relevant tool category. "
-				.. "Reply with ONLY the category id from the list — no punctuation, no extra words.",
-		},
-		{
-			role = "user",
-			content = string.format(
-				'User request: "%s"\n\nCategories:\n%s\n\nReply with only the category id.',
-				prompt,
-				describe(categories)
-			),
-		},
-	}, nil, model)
+	local step1Ok, step1 = OpenRouterClient.chat(WorkflowPrompts.categorySelection(prompt, categories), nil, model)
 	if not step1Ok then
 		return fail(tostring(step1))
 	end
@@ -161,23 +109,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 		return fail(string.format("category '%s' has no tools", chosenCategory))
 	end
 
-	local step2Ok, step2 = OpenRouterClient.chat({
-		{
-			role = "system",
-			content = "You pick one tool to satisfy the user's request and supply its arguments. "
-				.. 'Reply with ONLY a compact JSON object: {"tool":"<tool id>","args":{...}}. '
-				.. "Use an empty object for args when none are needed.",
-		},
-		{
-			role = "user",
-			content = string.format(
-				'User request: "%s"\n\nTools in category "%s":\n%s\n\nReply with only the JSON object.',
-				prompt,
-				chosenCategory,
-				describe(tools)
-			),
-		},
-	}, nil, model)
+	local step2Ok, step2 = OpenRouterClient.chat(WorkflowPrompts.toolSelection(prompt, chosenCategory, tools), nil, model)
 	if not step2Ok then
 		return fail(tostring(step2))
 	end
@@ -204,33 +136,16 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	local execOk, execResult = pcall(tool.execute, context, args)
 	local resultText: string
 	if execOk then
-		resultText = serializeResult(execResult)
+		resultText = WorkflowPrompts.serializeResult(execResult)
 	else
 		-- Surface the failure to the model so it can apologise gracefully
 		-- instead of erroring the whole request.
-		resultText = serializeResult({ error = tostring(execResult) })
+		resultText = WorkflowPrompts.serializeResult({ error = tostring(execResult) })
 	end
 
-	local messages: { ChatTurn } = {
-		{
-			role = "system",
-			content = "You are a friendly in-game assistant. Use the tool result to answer the user's "
-				.. "request in clear, natural language. Do not mention tools, categories, or JSON.",
-		},
-	}
-	-- Prior turns first (only present when "continue session" is ON).
-	for _, turn in contextTurns(userId, chatId) do
-		table.insert(messages, turn)
-	end
-	table.insert(messages, {
-		role = "user",
-		content = string.format(
-			'User request: "%s"\n\nResult from tool "%s":\n%s\n\nWrite the final answer for the user.',
-			prompt,
-			chosenToolId,
-			resultText
-		),
-	})
+	-- Prior turns (only present when "continue session" is ON) go before the request.
+	local priorTurns = WorkflowPrompts.toChatTurns(SessionManager.getContextMessages(userId, chatId))
+	local messages = WorkflowPrompts.finalAnswer(prompt, chosenToolId, resultText, priorTurns)
 
 	local step3Ok, step3 = OpenRouterClient.chat(messages, 0.6, model)
 	if not step3Ok then

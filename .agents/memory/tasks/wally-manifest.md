@@ -46,3 +46,10 @@ is described and versioned the same way as the identity package. The `.agents/gi
   and the public Wally registry, plus its row in `INDEX.md`.
 - Left: removing `.agents/git/`, then the release.
 - Next task depends on: the version `0.1.0` set here, which the release logs.
+
+### Task 3 — chore/agents-git
+
+- Landed: `.agents/git/` (`commits.md`, `workflows.md`) deleted, because the agent coding IDE
+  imports the same Git rules; the index lines that pointed at it are removed.
+- Left: the release.
+- Next task depends on: nothing from this task.

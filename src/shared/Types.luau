@@ -48,6 +48,14 @@ export type UsageStats = {
 	total: number,
 }
 
+-- One message in the OpenRouter chat format, as the server sends it to the
+-- model. Server-only in practice; it lives here so the workflow's prompt
+-- builders and the HTTP client share one definition.
+export type ChatTurn = {
+	role: string, -- "system" | "user" | "assistant"
+	content: string,
+}
+
 -- One line of conversation. `role` is "user" for the player's prompt and
 -- "assistant" for the AI's final answer ("system" is reserved for notices).
 export type ChatRole = "user" | "assistant" | "system"

@@ -18,11 +18,9 @@ local ApiKeyStore = require(script.Parent:WaitForChild("ApiKeyStore"))
 
 type UsageStats = Types.UsageStats
 
--- One message in the OpenRouter chat format.
-export type ChatTurn = {
-	role: string, -- "system" | "user" | "assistant"
-	content: string,
-}
+-- One message in the OpenRouter chat format (defined in shared Types; re-exported
+-- so `OpenRouterClient.ChatTurn` keeps working).
+export type ChatTurn = Types.ChatTurn
 
 -- Normalised successful completion.
 export type Completion = {

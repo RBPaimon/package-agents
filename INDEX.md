@@ -18,6 +18,7 @@ duplicate that index.
 | INDEX.md | This file: the repository map. |
 | default.project.json | Rojo project file routing modules to `ServerScriptService`, `StarterPlayerScripts`, and `ReplicatedStorage.AgentsShared`. |
 | aftman.toml | Pinned toolchain versions (Rojo) for local and CI builds. |
+| wally.toml | Wally package metadata and the package version. |
 | .gitignore | Files and directories excluded from version control. |
 
 ## src/server/ — Server-Authoritative Agent Core

@@ -13,6 +13,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Types = require(AgentsShared:WaitForChild("Types"))
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
+local Usage = require(script.Parent:WaitForChild("Usage"))
 
 type ChatId = Types.ChatId
 type ChatSession = Types.ChatSession
@@ -46,20 +48,21 @@ local SessionManager = {}
 
 local states: { [number]: PlayerState } = {}
 
+-- Title of a chat that has no user prompt yet; it is replaced by the first one.
+local DEFAULT_CHAT_TITLE = "New Chat"
+-- Longest auto-derived title, in characters, before it is cut with an ellipsis.
+local AUTO_TITLE_LENGTH = 24
+
 -- True only for a model on the server-side allowlist; never trust a client value.
 local function isAllowedModel(model: any): boolean
 	return type(model) == "string" and table.find(Constants.AVAILABLE_MODELS, model) ~= nil
-end
-
-local function zeroUsage(): UsageStats
-	return { input = 0, output = 0, total = 0 }
 end
 
 local function newChatSession(): ChatSession
 	local now = os.time()
 	return {
 		id = HttpService:GenerateGUID(false),
-		title = "New Chat",
+		title = DEFAULT_CHAT_TITLE,
 		messages = {},
 		createdAt = now,
 		updatedAt = now,
@@ -88,7 +91,7 @@ function SessionManager.load(player: Player)
 		activeChatId = nil,
 		continueSession = true,
 		model = Constants.DEFAULT_MODEL,
-		lastUsage = zeroUsage(),
+		lastUsage = Usage.zero(),
 	}
 	addChat(state, newChatSession(), true)
 	states[player.UserId] = state
@@ -188,7 +191,7 @@ function SessionManager.renameChat(userId: number, chatId: ChatId, title: string
 	if type(title) ~= "string" then
 		return false, "title must be a string"
 	end
-	local trimmed = (title:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(title)
 	if #trimmed == 0 then
 		return false, "title is empty"
 	end
@@ -254,10 +257,10 @@ function SessionManager.appendMessage(userId: number, chatId: ChatId, role: Chat
 	end
 
 	-- Title the thread after its first real user prompt.
-	if role == "user" and chat.title == "New Chat" then
-		local trimmed = (content:gsub("^%s*(.-)%s*$", "%1"))
+	if role == "user" and chat.title == DEFAULT_CHAT_TITLE then
+		local trimmed = Text.trim(content)
 		if #trimmed > 0 then
-			chat.title = if #trimmed > 24 then string.sub(trimmed, 1, 24) .. "…" else trimmed
+			chat.title = if #trimmed > AUTO_TITLE_LENGTH then string.sub(trimmed, 1, AUTO_TITLE_LENGTH) .. "…" else trimmed
 		end
 	end
 

@@ -15,6 +15,8 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
+local Retry = require(script.Parent:WaitForChild("Retry"))
 
 local PassphraseStore = {}
 
@@ -28,24 +30,10 @@ local function dataStore(): DataStore
 	return DataStoreService:GetDataStore(Constants.CONFIG_DATASTORE)
 end
 
-local function withRetry(label: string, fn: () -> any): (boolean, any)
-	for attempt = 1, Constants.MAX_RETRIES do
-		local ok, result = pcall(fn)
-		if ok then
-			return true, result
-		end
-		warn(string.format("[agents] %s failed (attempt %d/%d): %s", label, attempt, Constants.MAX_RETRIES, tostring(result)))
-		if attempt < Constants.MAX_RETRIES then
-			task.wait(Constants.RETRY_BASE * 2 ^ (attempt - 1))
-		end
-	end
-	return false, nil
-end
-
 -- Loads the passphrase from the DataStore into memory (bounded retries).
 -- Returns true once a non-empty passphrase is cached. Safe to call again.
 function PassphraseStore.init(): boolean
-	local ok, value = withRetry("passphrase load", function()
+	local ok, value = Retry.withRetry("passphrase load", function()
 		return dataStore():GetAsync(Constants.PASSPHRASE_DATASTORE_KEY)
 	end)
 	if ok then
@@ -82,7 +70,7 @@ function PassphraseStore.set(passphrase: string): (boolean, string?)
 	if type(passphrase) ~= "string" then
 		return false, "passphrase must be a string"
 	end
-	local trimmed = (passphrase:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(passphrase)
 	if #trimmed < MIN_PASSPHRASE_LENGTH then
 		return false, string.format("passphrase must be at least %d characters", MIN_PASSPHRASE_LENGTH)
 	end
@@ -94,7 +82,7 @@ function PassphraseStore.set(passphrase: string): (boolean, string?)
 	-- reconcile if another server provisioned first.
 	local existing: string? = nil
 	local committed = false
-	local ok = select(1, withRetry("passphrase set", function()
+	local ok = select(1, Retry.withRetry("passphrase set", function()
 		dataStore():UpdateAsync(Constants.PASSPHRASE_DATASTORE_KEY, function(old: any): any
 			if type(old) == "string" and #old > 0 then
 				existing = old

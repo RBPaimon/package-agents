@@ -14,6 +14,45 @@
 
 ---
 
+## Entry point — `AgentsAPI` (server)
+
+`AgentsAPI` is the package's one public entry point for server-side consumers
+(other packages, admin scripts). Require it instead of the individual services:
+
+```lua
+local AgentsAPI = require(ServerScriptService.Server.AgentsAPI)
+-- or, with the host mapping in §11.1: ServerScriptService.AgentsServer.AgentsAPI
+```
+
+It holds no state: every function delegates to the service that owns it, so the
+behaviour is exactly the one documented in the sections below. It does not
+create the remotes; the bootstrap (`init.server`) owns that.
+
+| Function | Returns | Delegates to |
+| :--- | :--- | :--- |
+| `registerCategory({ id, description })` | `Category` | `ToolRegistry.registerCategory` (§3) |
+| `registerTool({ category, id, description, execute })` | `Tool` | `ToolRegistry.registerTool` (§3) |
+| `getCategories()` | `{ Category }` | `ToolRegistry.getCategories` |
+| `getToolsInCategory(categoryId)` | `{ Tool }` | `ToolRegistry.getToolsInCategory` |
+| `getTool(toolId)` | `Tool?` | `ToolRegistry.getTool` |
+| `addToken(playerId, amount)` | `(boolean, string?)` | `TokenService.addToken` (§4) |
+| `deduct(playerId, amount)` | `(boolean, string?)` | `TokenService.deduct` |
+| `canAfford(playerId, amount)` | `boolean` | `TokenService.canAfford` |
+| `getBalance(playerId)` | `number` | `TokenService.getBalance` |
+| `onTokensChanged(listener)` | `() -> ()` | `TokenService.onChanged` |
+| `process(player, prompt, bypassTokens?)` | `AskResult` | `AgentService.process` (§6) |
+| `isReady()` | `boolean` | `ApiKeyStore.isReady` (§9) |
+| `encryptForStorage(plaintextKey)` | `string` | `ApiKeyStore.encryptForStorage` (§9) |
+
+It also re-exports the types `Category`, `Tool`, `ToolContext`, `ToolArgs`,
+`AskResult`, `UsageStats`, `CategoryOptions`, and `ToolOptions`.
+
+The individual modules (`TokenService`, `AgentService`, `ApiKeyStore`, and the
+shared `ToolRegistry`) still work when required directly; new code should go
+through `AgentsAPI`.
+
+---
+
 ## 1. Architecture at a glance
 
 A **server-authoritative** AI agent with a strictly **read-only client**.
@@ -354,8 +393,8 @@ server validates any `setModel` against the same list.
    - `packages/agents/src/client` → somewhere under `StarterPlayer.StarterPlayerScripts`
 3. **Enable HTTP requests** for the place (OpenRouter calls).
 4. **Provision the encrypted key** (see §9).
-5. **Register your categories/tools** on the server at boot (§3).
-6. **Grant tokens** to players via `TokenService.addToken` (§4).
+5. **Register your categories/tools** on the server at boot via `AgentsAPI` (§3).
+6. **Grant tokens** to players via `AgentsAPI.addToken` (§4).
 
 ### 11.1 Rojo `default.project.json` (copy-paste excerpt)
 
@@ -384,6 +423,7 @@ With this in place, require paths resolve as:
 | Module | Require path |
 | :--- | :--- |
 | `ToolRegistry` / `Types` / `Constants` | `ReplicatedStorage.AgentsShared.*` |
+| `AgentsAPI` (entry point) | `ServerScriptService.AgentsServer.AgentsAPI` |
 | `TokenService` / `AgentService` / `ApiKeyStore` | `ServerScriptService.AgentsServer.*` |
 | `AgentController` | `StarterPlayer.StarterPlayerScripts.AgentsClient.AgentController` |
 
@@ -393,14 +433,14 @@ With this in place, require paths resolve as:
 
 | I want to... | Use | Side |
 | :--- | :--- | :--- |
-| Add a tool category | `ToolRegistry.registerCategory{ id, description }` | Server (boot) |
-| Add a tool | `ToolRegistry.registerTool{ category, id, description, execute }` | Server (boot) |
-| Grant AI tokens | `TokenService.addToken(userId, amount)` | Server |
-| Charge / check tokens | `TokenService.deduct` / `canAfford` / `getBalance` | Server |
-| Run a prompt | `AgentService.process(player, prompt)` | Server |
+| Add a tool category | `AgentsAPI.registerCategory{ id, description }` | Server (boot) |
+| Add a tool | `AgentsAPI.registerTool{ category, id, description, execute }` | Server (boot) |
+| Grant AI tokens | `AgentsAPI.addToken(userId, amount)` | Server |
+| Charge / check tokens | `AgentsAPI.deduct` / `canAfford` / `getBalance` | Server |
+| Run a prompt | `AgentsAPI.process(player, prompt)` | Server |
 | Provision the passphrase | `setPassphrase` intent (authorized player, in-game) | Client → Server |
 | Provision / rotate the key | `setApiKey` intent (authorized player, in-game) | Client → Server |
-| Provision the key out-of-band | `ApiKeyStore.encryptForStorage(...)` + `SetAsync` | Server (admin) |
+| Provision the key out-of-band | `AgentsAPI.encryptForStorage(...)` + `SetAsync` | Server (admin) |
 | Rename a chat thread | `renameChat` intent | Client → Server |
 | Select a model | `setModel` intent (from `AVAILABLE_MODELS`) | Client |
 | Read state for UI | `AgentController.getState()` / `onChanged(fn)` | Client |

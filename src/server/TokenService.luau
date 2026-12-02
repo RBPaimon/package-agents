@@ -21,6 +21,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
 local Validation = require(script.Parent:WaitForChild("Validation"))
+local Retry = require(script.Parent:WaitForChild("Retry"))
 
 local TokenService = {}
 
@@ -43,22 +44,6 @@ local function notify(userId: number, balance: number)
 	for _, listener in listeners do
 		task.spawn(listener, userId, balance)
 	end
-end
-
--- Runs a DataStore call with exponential-backoff retries. Returns
--- (true, value) on success or (false, nil) once retries are exhausted.
-local function withRetry(label: string, fn: () -> any): (boolean, any)
-	for attempt = 1, Constants.MAX_RETRIES do
-		local ok, result = pcall(fn)
-		if ok then
-			return true, result
-		end
-		warn(string.format("[agents] %s failed (attempt %d/%d): %s", label, attempt, Constants.MAX_RETRIES, tostring(result)))
-		if attempt < Constants.MAX_RETRIES then
-			task.wait(Constants.RETRY_BASE * 2 ^ (attempt - 1))
-		end
-	end
-	return false, nil
 end
 
 -- Subscribes to balance changes. Returns an unsubscribe function.
@@ -126,7 +111,7 @@ function TokenService.load(userId: number)
 		return
 	end
 
-	local ok, value = withRetry("token load(" .. keyFor(userId) .. ")", function()
+	local ok, value = Retry.withRetry("token load(" .. keyFor(userId) .. ")", function()
 		return activeStore:GetAsync(keyFor(userId))
 	end)
 
@@ -142,7 +127,7 @@ function TokenService.save(userId: number)
 	if activeStore == nil or balance == nil then
 		return
 	end
-	withRetry("token save(" .. keyFor(userId) .. ")", function()
+	Retry.withRetry("token save(" .. keyFor(userId) .. ")", function()
 		activeStore:UpdateAsync(keyFor(userId), function()
 			return balance
 		end)

@@ -25,8 +25,10 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 local Crypto = require(script.Parent:WaitForChild("Crypto"))
 local PassphraseStore = require(script.Parent:WaitForChild("PassphraseStore"))
+local Retry = require(script.Parent:WaitForChild("Retry"))
 
 local ApiKeyStore = {}
 
@@ -38,21 +40,6 @@ local fetched = false
 -- Upper bound for an in-GUI key entry (OpenRouter keys are well under this);
 -- guards against a client posting an oversized blob to the DataStore.
 local MAX_API_KEY_LENGTH = 256
-
--- Bounded-retry wrapper for DataStore writes. (false, nil) once exhausted.
-local function withRetry(label: string, fn: () -> any): (boolean, any)
-	for attempt = 1, Constants.MAX_RETRIES do
-		local ok, result = pcall(fn)
-		if ok then
-			return true, result
-		end
-		warn(string.format("[agents] %s failed (attempt %d/%d): %s", label, attempt, Constants.MAX_RETRIES, tostring(result)))
-		if attempt < Constants.MAX_RETRIES then
-			task.wait(Constants.RETRY_BASE * 2 ^ (attempt - 1))
-		end
-	end
-	return false, nil
-end
 
 -- Loads (or reloads) the key from the global DataStore with bounded retries and
 -- decrypts it with the runtime-provisioned passphrase. Returns true once a
@@ -130,7 +117,7 @@ function ApiKeyStore.provision(plaintextKey: string): (boolean, string?)
 	if type(plaintextKey) ~= "string" then
 		return false, "API key must be a string"
 	end
-	local trimmed = (plaintextKey:gsub("^%s*(.-)%s*$", "%1"))
+	local trimmed = Text.trim(plaintextKey)
 	if #trimmed == 0 then
 		return false, "API key is empty"
 	end
@@ -144,7 +131,7 @@ function ApiKeyStore.provision(plaintextKey: string): (boolean, string?)
 
 	local ciphertext = Crypto.encrypt(trimmed, passphrase)
 	local store = DataStoreService:GetDataStore(Constants.CONFIG_DATASTORE)
-	local stored = select(1, withRetry("api key provision", function()
+	local stored = select(1, Retry.withRetry("api key provision", function()
 		store:UpdateAsync(Constants.API_KEY_DATASTORE_KEY, function()
 			return ciphertext
 		end)

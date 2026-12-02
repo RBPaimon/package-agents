@@ -26,6 +26,7 @@ local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 
 local Types = require(AgentsShared:WaitForChild("Types"))
 local Constants = require(AgentsShared:WaitForChild("Constants"))
+local Text = require(AgentsShared:WaitForChild("Text"))
 local AgentController = require(script.Parent:WaitForChild("AgentController"))
 
 type ClientState = Types.ClientState
@@ -879,7 +880,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 	end
 
 	local function submitApiKey()
-		local text = (apiKeyBox.Text:gsub("^%s*(.-)%s*$", "%1"))
+		local text = Text.trim(apiKeyBox.Text)
 		if #text == 0 then
 			apiKeyStatus.TextColor3 = COLOR_RED
 			apiKeyStatus.Text = "Enter your OpenRouter API token."
@@ -1110,7 +1111,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		if busy then
 			return
 		end
-		local text = (promptBox.Text:gsub("^%s*(.-)%s*$", "%1"))
+		local text = Text.trim(promptBox.Text)
 		if #text == 0 then
 			return
 		end
@@ -1205,7 +1206,7 @@ function AgentGui.mount(request: RequestFn): ScreenGui
 		if chatId == nil then
 			return
 		end
-		local title = (renameBox.Text:gsub("^%s*(.-)%s*$", "%1"))
+		local title = Text.trim(renameBox.Text)
 		if #title == 0 then
 			return -- empty: treat as cancel, keep the old title
 		end

@@ -1,6 +1,6 @@
 # Wally manifest
 
-**Status:** in progress
+**Status:** done
 
 ## Goal
 
@@ -27,10 +27,10 @@ is described and versioned the same way as the identity package. The `.agents/gi
 
 | # | Title | Scope | Branch | Files / areas | PR |
 |---|---|---|---|---|---|
-| 1 | Task record | Write this record before any work | `plan/wally-manifest` | `.agents/memory/tasks/wally-manifest.md` |  |
-| 2 | Wally manifest | Add `wally.toml` modelled on package-identity's | `build/wally-manifest` | `wally.toml`, `INDEX.md` |  |
-| 3 | Remove `.agents/git/` | Delete the local Git rules the agent coding IDE already imports, and the index lines that point at them | `chore/agents-git` | `.agents/git/`, `AGENTS.md`, `INDEX.md` |  |
-| 4 | Release 0.1.0 | Changelog, log index, and closing this record | `release/0.1.0` | `wiki/logs/0/1/0/CHANGELOG.md`, `wiki/logs/INDEX.md`, `INDEX.md`, `.agents/memory/tasks/wally-manifest.md` |  |
+| 1 | Task record | Write this record before any work | `plan/wally-manifest` | `.agents/memory/tasks/wally-manifest.md` | #7 |
+| 2 | Wally manifest | Add `wally.toml` modelled on package-identity's | `build/wally-manifest` | `wally.toml`, `INDEX.md` | #8 |
+| 3 | Remove `.agents/git/` | Delete the local Git rules the agent coding IDE already imports, and the index lines that point at them | `chore/agents-git` | `.agents/git/`, `AGENTS.md`, `INDEX.md` | #9 |
+| 4 | Release 0.1.0 | Changelog, log index, and closing this record | `release/0.1.0` | `wiki/logs/0/1/0/CHANGELOG.md`, `wiki/logs/INDEX.md`, `INDEX.md`, `.agents/memory/tasks/wally-manifest.md` | this pull request |
 
 ## Progress
 
@@ -53,3 +53,10 @@ is described and versioned the same way as the identity package. The `.agents/gi
   imports the same Git rules; the index lines that pointed at it are removed.
 - Left: the release.
 - Next task depends on: nothing from this task.
+
+### Task 4 — release/0.1.0
+
+- Landed: `wiki/logs/0/1/0/CHANGELOG.md`, `wiki/logs/INDEX.md`, the matching `INDEX.md` rows,
+  the PR column above, and this closing entry.
+- Left: nothing. No git tag was created.
+- Record closed.

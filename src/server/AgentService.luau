@@ -30,6 +30,7 @@ local TokenService = require(script.Parent:WaitForChild("TokenService"))
 local SessionManager = require(script.Parent:WaitForChild("SessionManager"))
 local OpenRouterClient = require(script.Parent:WaitForChild("OpenRouterClient"))
 local Usage = require(script.Parent:WaitForChild("Usage"))
+local ModelReply = require(script.Parent:WaitForChild("ModelReply"))
 
 type AskResult = Types.AskResult
 type UsageStats = Types.UsageStats
@@ -51,56 +52,13 @@ local function describe(entries: { any }): string
 	return table.concat(lines, "\n")
 end
 
--- Finds which of `ids` the model named in `text`. Tries an exact (punctuation-
--- stripped) match first, then a longest-first substring match so a specific id
--- wins over a shorter one it contains.
-local function matchId(text: string, ids: { string }): string?
-	local lowered = string.lower(text)
-	local compact = (lowered:gsub("[^%w_%-]", ""))
-	for _, id in ids do
-		if compact == id then
-			return id
-		end
+-- Lists the ids of a set of registry entries (categories or tools), in order.
+local function idsOf(entries: { any }): { string }
+	local ids: { string } = {}
+	for _, entry in entries do
+		table.insert(ids, entry.id)
 	end
-
-	local sorted = table.clone(ids)
-	table.sort(sorted, function(a, b)
-		return #a > #b
-	end)
-	for _, id in sorted do
-		if string.find(lowered, id, 1, true) ~= nil then
-			return id
-		end
-	end
-	return nil
-end
-
--- Extracts the first JSON object embedded in a model reply (models sometimes
--- wrap JSON in prose or code fences). Returns the decoded table or nil.
-local function extractJson(text: string): any?
-	local first = string.find(text, "{", 1, true)
-	if first == nil then
-		return nil
-	end
-	local last: number? = nil
-	for index = #text, first, -1 do
-		if string.sub(text, index, index) == "}" then
-			last = index
-			break
-		end
-	end
-	if last == nil then
-		return nil
-	end
-
-	local candidate = string.sub(text, first, last)
-	local ok, decoded = pcall(function()
-		return HttpService:JSONDecode(candidate)
-	end)
-	if ok and type(decoded) == "table" then
-		return decoded
-	end
-	return nil
+	return ids
 end
 
 -- Serialises a tool result to a compact, length-capped string for the model.
@@ -192,11 +150,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	end
 	Usage.accumulate(usage, step1.usage)
 
-	local categoryIds: { string } = {}
-	for _, category in categories do
-		table.insert(categoryIds, category.id)
-	end
-	local chosenCategory = matchId(step1.content, categoryIds)
+	local chosenCategory = ModelReply.matchId(step1.content, idsOf(categories))
 	if chosenCategory == nil then
 		return fail("could not determine a category for that request")
 	end
@@ -230,26 +184,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	Usage.accumulate(usage, step2.usage)
 
 	-- Parse the tool id + args defensively.
-	local toolIds: { string } = {}
-	for _, tool in tools do
-		table.insert(toolIds, tool.id)
-	end
-
-	local decoded = extractJson(step2.content)
-	local chosenToolId: string? = nil
-	local args: Types.ToolArgs = {}
-	if decoded ~= nil then
-		if type(decoded.tool) == "string" then
-			chosenToolId = matchId(decoded.tool, toolIds)
-		end
-		if type(decoded.args) == "table" then
-			args = decoded.args
-		end
-	end
-	-- Fall back to scanning the raw reply if the JSON was unusable.
-	if chosenToolId == nil then
-		chosenToolId = matchId(step2.content, toolIds)
-	end
+	local chosenToolId, args = ModelReply.parseToolChoice(step2.content, idsOf(tools))
 	if chosenToolId == nil then
 		return fail("could not determine which tool to use")
 	end

@@ -44,6 +44,7 @@ This file stays universally applicable. Context-specific rules live under `.agen
 * **Git — commit conventions:** [`.agents/git/commits.md`](.agents/git/commits.md)
 * **Git — branching & PR workflow:** [`.agents/git/workflows.md`](.agents/git/workflows.md)
 * **Credentials — API key & passphrase:** [`.agents/rules/credential.md`](.agents/rules/credential.md)
+* **Task record — Wally manifest:** [`.agents/memory/tasks/wally-manifest.md`](.agents/memory/tasks/wally-manifest.md)
 
 ## Coding Standards & Code Generation
 

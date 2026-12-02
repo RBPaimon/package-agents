@@ -48,6 +48,11 @@ local SessionManager = {}
 
 local states: { [number]: PlayerState } = {}
 
+-- Title of a chat that has no user prompt yet; it is replaced by the first one.
+local DEFAULT_CHAT_TITLE = "New Chat"
+-- Longest auto-derived title, in characters, before it is cut with an ellipsis.
+local AUTO_TITLE_LENGTH = 24
+
 -- True only for a model on the server-side allowlist; never trust a client value.
 local function isAllowedModel(model: any): boolean
 	return type(model) == "string" and table.find(Constants.AVAILABLE_MODELS, model) ~= nil
@@ -57,7 +62,7 @@ local function newChatSession(): ChatSession
 	local now = os.time()
 	return {
 		id = HttpService:GenerateGUID(false),
-		title = "New Chat",
+		title = DEFAULT_CHAT_TITLE,
 		messages = {},
 		createdAt = now,
 		updatedAt = now,
@@ -252,10 +257,10 @@ function SessionManager.appendMessage(userId: number, chatId: ChatId, role: Chat
 	end
 
 	-- Title the thread after its first real user prompt.
-	if role == "user" and chat.title == "New Chat" then
+	if role == "user" and chat.title == DEFAULT_CHAT_TITLE then
 		local trimmed = Text.trim(content)
 		if #trimmed > 0 then
-			chat.title = if #trimmed > 24 then string.sub(trimmed, 1, 24) .. "…" else trimmed
+			chat.title = if #trimmed > AUTO_TITLE_LENGTH then string.sub(trimmed, 1, AUTO_TITLE_LENGTH) .. "…" else trimmed
 		end
 	end
 

@@ -19,7 +19,7 @@ authority over prompts, tool execution, token spend, and chat memory; the client
 only observes. You respect the boundaries between `src/server`, `src/client`, and
 `src/shared` at all times.
 
-The Git workflow and commit conventions are defined once in [AGENTS.md](AGENTS.md).
+The Git workflow and commit conventions come from the shared instruction set the agent coding IDE imports.
 This skill builds the coding *workflow* on top of them; it does not restate them.
 
 ## Persistence

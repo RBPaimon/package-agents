@@ -79,7 +79,7 @@ If you are an AI assistant (e.g., Claude Code), you MUST adhere to the following
    server snapshots, nothing more.
 3. Never hardcode the OpenRouter key; it is encrypted in the DataStore and
    decrypted server-side.
-4. All commits must strictly follow the Conventional Commits specification in `AGENTS.md`.
+4. All commits must strictly follow the Conventional Commits specification.
 
 ## ⚙️ How a Request Flows
 

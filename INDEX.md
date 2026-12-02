@@ -57,7 +57,7 @@ duplicate that index.
 
 | Path | Purpose |
 |---|---|
-| wiki/API.md | Integration guide and public API for repositories vendoring this library. |
+| wiki/information/api.md | Integration guide and public API for repositories vendoring this library. |
 | wiki/logs/INDEX.md | Release log index: one row per version. |
 | wiki/logs/0/1/0/CHANGELOG.md | Release notes for 0.1.0. |
 

@@ -1,50 +1,36 @@
-# RBPaimon Agents Library - AI Agents
+# RBPaimon Agents — Agent Guide
 
-This repository contains the core AI **agents** library for RBPaimon: a tool-using
-agent system that other packages register tools into. It processes player prompts
-through the OpenRouter API using a cost-saving 3-step workflow, executes the chosen
-tool on the server, and returns the answer. All AI agents working on this project
-must strictly adhere to the rules defined in this document and the architectural
-guidelines in [SKILLS.md](SKILLS.md). Context-specific rules and skills live in the
-`.agents/` and `.skills/` directories — load them on demand via the index below.
+This file covers this repository only. It describes this package and nothing outside it.
 
-# Agent Instructions
+## What this package is
 
-**Strict Rules:**
-- Agents must ask for the user's approval before editing `AGENTS.md` or `SKILLS.md`.
-- Never work directly on the `master` or `main` branch.
+This repository is the RBPaimon Agents library: a tool-using AI agent system for Roblox. Other packages register categories and tools into its `ToolRegistry`; the server runs a 3-step OpenRouter workflow (category, tool, execute and answer), charges the player's tokens, and returns the answer to a read-only chat GUI.
 
-The root `AGENTS.md` and `SKILLS.md` files must remain universally applicable to the entire repository. If you conceptualize a new instruction or skill that is specific to a certain context and not universal, create it within the `.agents/` or `.skills/` directories instead.
+## Layout
 
-**Directory Structure:**
-- `.agents/{type}/{name}.md`
-- `.skills/{type}/{name}.md`
+| Path | What lives there |
+|---|---|
+| `src/server/` | Server-authoritative logic, including the central API module |
+| `src/client/` | Read-only client: observes replicated state and drives the UI |
+| `src/shared/` | Server/client contract: types, constants, configuration, remote names |
+| `wiki/information/` | Human documentation for this package |
+| `wiki/logs/` | Release notes, one folder per version |
+| `.agents/index/` | Every index of this repository, starting at `root-index.md` |
+| `.agents/memory/` | Task records and decisions for this repository |
+| `.agents/rules/` | Context-specific agent rules for this repository |
 
-**Indexing Rules:**
-- All references and indexing for files within the `.agents/` and `.skills/` directories MUST be written as bullet points directly within this `AGENTS.md` file.
-- Do not use or create central index files (such as `README.md`) inside the `.agents/` or `.skills/` directories.
+Start at [`.agents/index/root-index.md`](.agents/index/root-index.md) to find any file in this
+repository. Installation is in [`wiki/information/installation.md`](wiki/information/installation.md).
 
-**Examples of Direct Indexing:**
-- IF working with credentials: READ `.agents/rules/credential.md`
-- IF working with Git rules: READ `.agents/git/rules.md`
-- IF managing pull requests: READ `.agents/git/workflows.md`
-- IF modifying database structures: READ `.skills/db/structure.md`
-- IF implementing caching: READ `.skills/workflows/caching.md`
-- IF updating data models: READ `.skills/models/structure.md`
+Context-specific rules for this repository live in `.agents/rules/` and are listed in the index.
 
-## Suggesting New Content
+## Central API
 
-While working, if you discover a useful idea, rule, or skill that could improve `AGENTS.md` or `SKILLS.md`, do not apply the changes immediately. Instead, upon finishing your current task, suggest the new additions to the user and allow them to decide whether to integrate them.
+`AgentsAPI` ([`src/server/AgentsAPI.luau`](src/server/AgentsAPI.luau)) is the single public entry point of this package. Server-side
+consumers require it and nothing else; extend it rather than reaching into the modules behind it.
+Its methods are documented in [`wiki/information/api.md`](wiki/information/api.md).
 
-## Modular Instruction Index
-
-This file stays universally applicable. Context-specific rules live under `.agents/`
-(and skills under `.skills/`); load only the file(s) your task needs.
-
-* **Credentials — API key & passphrase:** [`.agents/rules/credential.md`](.agents/rules/credential.md)
-* **Task record — Wally manifest:** [`.agents/memory/tasks/wally-manifest.md`](.agents/memory/tasks/wally-manifest.md)
-
-## Coding Standards & Code Generation
+## Coding Standards
 
 When instructed to create, modify, or refactor code, agents MUST follow these principles:
 
@@ -62,37 +48,3 @@ When instructed to create, modify, or refactor code, agents MUST follow these pr
 * **Data Management:** Route all DataStore reads/writes through the dedicated server modules (`ApiKeyStore`, `TokenService`) with bounded exponential-backoff retries; do not scatter raw DataStore calls across scripts. Chat sessions are NOT persisted — `SessionManager` keeps them in RAM only and never touches a DataStore.
 * **Modularity:** Avoid monolithic scripts. Break complex logic into smaller, single-responsibility `ModuleScript` files.
 * **Non-Blocking Critical Paths:** Do not yield (e.g., `task.wait()`) inside transactional logic or tight loops unless explicitly wrapping a Roblox DataStore or HttpService asynchronous call.
-
-## Plugin Documentation Website (`rbpaimon.github.io`)
-
-The public documentation site for this plugin lives in the companion
-`rbpaimon.github.io` repository under `docs/` (served by GitHub Pages). The site
-is a **conceptual** explanation of how the Agents plugin works — it publishes no
-plugin source code; it describes behaviour and data flow only.
-
-**How the plugin works (conceptual — what the site explains):**
-
-* The plugin is a **server-authoritative, tool-using AI agent system** for
-  Roblox. Other packages register *categories* and *tools* into a shared
-  `ToolRegistry`; the library decides which tool answers a player's question,
-  runs it on the server, and returns a human-readable answer.
-* A player asks a question from a **read-only chat GUI**. The client only sends
-  the intent — it never computes answers, spends tokens, or sees the API key.
-* The server runs a cost-saving **3-step workflow**: Category Selection → Tool
-  Selection → Execution & Final Answer, aggregating token usage across the three
-  OpenRouter calls and charging the player from the result.
-* The **OpenRouter key is encrypted at rest** and decrypted server-side only;
-  the decryption passphrase is provisioned at runtime and never committed.
-* A **token economy** (`TokenService`) meters usage; other packages grant
-  tokens. **Chat sessions** live in server RAM only and are never persisted.
-
-**Design theme (REQUIRED):** the site MUST use a **white, silver, and
-transparent** palette — clean white surfaces, silver/grey accents and borders,
-and translucent (frosted/glassy) layers. No other accent colours.
-
-**Design governance (STRICT):** Do NOT scatter design decisions across files or
-commits. Whenever you create or edit the site's design, write every
-design-related instruction (palette, spacing, typography, component rules) into
-the **root `DESIGN.md`** of the `rbpaimon.github.io` repository, and build the
-site to match it. `DESIGN.md` is the single source of truth for design — treat
-it as canon so the design never drifts.

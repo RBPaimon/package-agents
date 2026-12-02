@@ -58,3 +58,9 @@ rules, so every package is mapped, documented, and structured the same way.
   - `wiki/information/api.md` and `README.md` document `AgentsAPI` as the entry point.
 - Left: extract `Authorization` from `init.server`, a table-driven request dispatcher, splitting `AgentGui.mount`, splitting `TokenService` into ledger and persistence, and folding the `ApiKeyStore.init` retry loop into `Retry`.
 - Next task depends on: the new file paths `src/server/AgentsAPI.luau`, `src/server/Retry.luau`, `src/server/Usage.luau`, `src/server/ModelReply.luau`, `src/server/WorkflowPrompts.luau`, `src/shared/Text.luau`, and `.agents/memory/decisions/code-audit.md`, which the index lists.
+
+### Task 4 — docs/agents-guide
+
+- Added at the owner's request after this record was written; the task list above is updated at release.
+- Landed: `AGENTS.md` rewritten to describe only this package: what it is, its layout, its central API, and its own coding standards. Generic Git, commit, and indexing rules that come from outside this repository are gone.
+- Next task depends on: `AGENTS.md` pointing at `.agents/index/root-index.md`, which the index task creates.

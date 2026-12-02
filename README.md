@@ -142,4 +142,4 @@ git submodule add https://github.com/RBPaimon/agents.git packages/agents
 
 Then map `packages/agents/src/{shared,server,client}` into your host Rojo project,
 keeping the shared folder at `ReplicatedStorage.AgentsShared`. See
-[`wiki/API.md`](wiki/API.md) for the full integration guide and public API.
+[`wiki/information/api.md`](wiki/information/api.md) for the full integration guide and public API.

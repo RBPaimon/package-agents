@@ -42,3 +42,19 @@ rules, so every package is mapped, documented, and structured the same way.
 - Landed: `wiki/API.md` → `wiki/information/api.md`, `wiki/information/installation.md`; links updated.
 - Left: the refactor, the index tree, and the release.
 - Next task depends on: the `wiki/information/` paths, which the index lists.
+
+### Task 3 — refactor/code-structure
+
+- Landed:
+  - `.agents/memory/decisions/code-audit.md`: the structure audit and ordered plan.
+  - `src/server/AgentsAPI.luau`: the central API; delegates to `ToolRegistry`, `TokenService`, `AgentService`, and `ApiKeyStore`.
+  - `src/server/Retry.luau`: one DataStore retry policy for `TokenService`, `ApiKeyStore`, and `PassphraseStore`.
+  - `src/shared/Text.luau`: `Text.trim`, replacing eight inline trims on the server and in the GUI.
+  - `src/server/Usage.luau`: zero and sum `UsageStats` for `AgentService` and `SessionManager`.
+  - `ChatTurn` moved into `src/shared/Types.luau`; `OpenRouterClient.ChatTurn` re-exports it.
+  - `src/server/ModelReply.luau`: pure reply parsing taken out of `AgentService`.
+  - `src/server/WorkflowPrompts.luau`: pure step prompts taken out of `AgentService`.
+  - `SessionManager`: named the default chat title and the auto-title length.
+  - `wiki/information/api.md` and `README.md` document `AgentsAPI` as the entry point.
+- Left: extract `Authorization` from `init.server`, a table-driven request dispatcher, splitting `AgentGui.mount`, splitting `TokenService` into ledger and persistence, and folding the `ApiKeyStore.init` retry loop into `Retry`.
+- Next task depends on: the new file paths `src/server/AgentsAPI.luau`, `src/server/Retry.luau`, `src/server/Usage.luau`, `src/server/ModelReply.luau`, `src/server/WorkflowPrompts.luau`, `src/shared/Text.luau`, and `.agents/memory/decisions/code-audit.md`, which the index lists.

@@ -52,7 +52,8 @@ client is **purely read-only** — it observes state and updates the GUI, nothin
 
 ## 📁 Project Structure
 
-* **`src/server/`** — Backend logic: `ApiKeyStore` + `Crypto` (encrypted key),
+* **`src/server/`** — Backend logic: `AgentsAPI` (the one public entry point for
+  server-side consumers), `ApiKeyStore` + `Crypto` (encrypted key),
   `TokenService` (token economy), `SessionManager` (in-memory chat memory),
   `OpenRouterClient` (HTTP), `AgentService` (the 3-step workflow), `Networking`
   (server-authoritative remotes), and the bootstrap.
@@ -126,9 +127,12 @@ passphrase; nothing secret is ever committed to source or sent to other players.
 
 ## 🎟️ Granting AI Tokens From Another Package
 
+Go through the central `AgentsAPI` module (the individual services still work,
+but `AgentsAPI` is the supported entry point):
+
 ```lua
-local TokenService = require(ServerScriptService.Server.TokenService)
-TokenService.addToken(player.UserId, 500) -- e.g. after the player buys a token pack
+local AgentsAPI = require(ServerScriptService.Server.AgentsAPI)
+AgentsAPI.addToken(player.UserId, 500) -- e.g. after the player buys a token pack
 ```
 
 ## 🚀 Installation (For Place Repositories)

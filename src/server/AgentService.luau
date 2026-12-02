@@ -29,6 +29,7 @@ local ApiKeyStore = require(script.Parent:WaitForChild("ApiKeyStore"))
 local TokenService = require(script.Parent:WaitForChild("TokenService"))
 local SessionManager = require(script.Parent:WaitForChild("SessionManager"))
 local OpenRouterClient = require(script.Parent:WaitForChild("OpenRouterClient"))
+local Usage = require(script.Parent:WaitForChild("Usage"))
 
 type AskResult = Types.AskResult
 type UsageStats = Types.UsageStats
@@ -38,12 +39,6 @@ local AgentService = {}
 
 local function fail(reason: string): AskResult
 	return { ok = false, reason = reason }
-end
-
-local function accumulate(acc: UsageStats, usage: UsageStats)
-	acc.input += usage.input
-	acc.output += usage.output
-	acc.total += usage.total
 end
 
 -- Renders "- id: description" lines for a set of registry entries (categories
@@ -174,7 +169,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	local chatId = chat.id
 	-- The player's selected model (validated when set; defaults server-side).
 	local model = SessionManager.getModel(userId)
-	local usage: UsageStats = { input = 0, output = 0, total = 0 }
+	local usage: UsageStats = Usage.zero()
 
 	-- ── Step 1: Category Selection ───────────────────────────────────────────
 	local step1Ok, step1 = OpenRouterClient.chat({
@@ -195,7 +190,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	if not step1Ok then
 		return fail(tostring(step1))
 	end
-	accumulate(usage, step1.usage)
+	Usage.accumulate(usage, step1.usage)
 
 	local categoryIds: { string } = {}
 	for _, category in categories do
@@ -232,7 +227,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	if not step2Ok then
 		return fail(tostring(step2))
 	end
-	accumulate(usage, step2.usage)
+	Usage.accumulate(usage, step2.usage)
 
 	-- Parse the tool id + args defensively.
 	local toolIds: { string } = {}
@@ -306,7 +301,7 @@ function AgentService.process(player: Player, prompt: string, bypassTokens: bool
 	if not step3Ok then
 		return fail(tostring(step3))
 	end
-	accumulate(usage, step3.usage)
+	Usage.accumulate(usage, step3.usage)
 
 	local answer = step3.content
 

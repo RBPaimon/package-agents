@@ -14,6 +14,7 @@ local AgentsShared = ReplicatedStorage:WaitForChild("AgentsShared")
 local Types = require(AgentsShared:WaitForChild("Types"))
 local Constants = require(AgentsShared:WaitForChild("Constants"))
 local Text = require(AgentsShared:WaitForChild("Text"))
+local Usage = require(script.Parent:WaitForChild("Usage"))
 
 type ChatId = Types.ChatId
 type ChatSession = Types.ChatSession
@@ -52,10 +53,6 @@ local function isAllowedModel(model: any): boolean
 	return type(model) == "string" and table.find(Constants.AVAILABLE_MODELS, model) ~= nil
 end
 
-local function zeroUsage(): UsageStats
-	return { input = 0, output = 0, total = 0 }
-end
-
 local function newChatSession(): ChatSession
 	local now = os.time()
 	return {
@@ -89,7 +86,7 @@ function SessionManager.load(player: Player)
 		activeChatId = nil,
 		continueSession = true,
 		model = Constants.DEFAULT_MODEL,
-		lastUsage = zeroUsage(),
+		lastUsage = Usage.zero(),
 	}
 	addChat(state, newChatSession(), true)
 	states[player.UserId] = state
